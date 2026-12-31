@@ -548,7 +548,7 @@ export interface StallWarningPayload {
 
 /** Where the warning goes. Push ownership decides the lane: when the
  *  backend plugin owns push (PARLEY_PUSH_OWNED_BY_PLUGIN) it holds every
- *  subscription \u2014 web AND the native shell's APNs tokens \u2014 and this
+ *  subscription \u2014 web AND the native app's APNs tokens \u2014 and this
  *  proxy's own store is empty, which is exactly how the 2026-10-21
  *  warning was "sent" to nobody while a phone with a registered APNs
  *  token sat in the meeting. Returns a delivery summary for the audit. */

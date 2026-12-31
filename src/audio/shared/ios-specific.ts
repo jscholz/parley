@@ -60,27 +60,12 @@ export function isStandalone() {
   return false;
 }
 
-/** True inside the Capacitor native shell. WebViewDelegate stamps
- *  `<html class="capacitor-app">` at document start; the Capacitor
- *  global is the belt to that brace. The shell is NOT standalone by the
- *  display-mode test (WKWebView reports `browser`), which is why the
- *  background keepalive never ran there (phone logs: "audio session:
- *  init (standalone= false)") and a locked phone froze the recorder. */
-export function isCapShell(): boolean {
-  try {
-    if (document.documentElement.classList.contains('capacitor-app')) return true;
-    const cap = (window as any).Capacitor;
-    if (cap && typeof cap.isNativePlatform === 'function' && cap.isNativePlatform()) return true;
-  } catch {}
-  return false;
-}
-
 /** Surfaces where background audio is worth fighting for: the installed
- *  PWA and the native shell. Browser tabs don't qualify for lock-screen
+ *  PWA. Browser tabs don't qualify for lock-screen
  *  treatment, and on desktop Chrome the keepalive element interferes
  *  with SpeechSynthesis — so it stays off there. */
 export function supportsBackgroundAudio(): boolean {
-  return isStandalone() || isCapShell();
+  return isStandalone();
 }
 
 /** Set the WebKit `navigator.audioSession.type` hint. iOS 17+ uses this
@@ -96,13 +81,7 @@ function setSessionType(type: string) {
 }
 
 /** Ensure the AudioSession category is capture-compatible. Call right
- *  before getUserMedia so any prior 'playback' hint (from TTS) is cleared.
- *
- *  On the CAP build the AVAudioSession category is left to WKWebView's own
- *  getUserMedia negotiation. A native bridge to drive it explicitly existed
- *  (AudioSessionPlugin) but was never registered, so it never ran; enabling
- *  it on 2026-09-06 put the app in a route-change feedback loop that froze
- *  the device, and it was deleted rather than left as a trap. */
+ *  before getUserMedia so any prior 'playback' hint (from TTS) is cleared. */
 export function prepareForCapture() {
   setSessionType('play-and-record');
 }

@@ -1,23 +1,11 @@
 /**
  * @fileoverview Lockscreen / BT-headset remote-control receiver.
  *
- * Two surfaces feed the same dispatcher:
- *
- *   1. Cap (iOS native): AppDelegate.swift's CallControls
- *      MPRemoteCommandCenter callbacks fire
- *      `window.dispatchEvent(new CustomEvent('parley:remote-control', ...))`
- *      via webView.evaluateJavaScript. Bluetooth headset transport
- *      buttons (play/pause/skip on AirPods, etc.) route through
- *      MPRemoteCommandCenter on iOS, so they hit this path too.
- *
- *   2. PWA (Safari standalone): the Media Session API
- *      (`navigator.mediaSession.setActionHandler`) surfaces the same
- *      kind of controls on iOS lockscreen + Control Center for any
- *      page that is actively playing audio. Less powerful than the
- *      Cap surface but covers the major use case.
- *
- * Both surfaces feed `dispatch()` which interprets the action against
- * current app state (call open? TTS playing?).
+ * The Media Session API (`navigator.mediaSession.setActionHandler`)
+ * surfaces lockscreen / Control Center / headset controls for any page
+ * that is actively playing audio. They feed `dispatch()`, which
+ * interprets the action against current app state (call open? TTS
+ * playing?).
  *
  * Action semantics:
  *   - 'stop'              → end the active call if any, else cancel
@@ -58,7 +46,7 @@ function dispatch(action: RemoteAction | string): void {
     // AirPods connecting, a phone call / Siri ending, CarPlay, Control
     // Center "resume". Only a reply the user paused recently may resume;
     // never a barge pause, never from idle/ended (Regression, the
-    // third report of audio starting by itself in the CAP app).
+    // third report of audio starting by itself).
     const d = ttsModule.remoteResumeDecision();
     if (d.ok) {
       log(`[remote-control] action=${action} → resume (${d.why})`);
@@ -81,19 +69,7 @@ export function init(): void {
   if (installed) return;
   installed = true;
 
-  // Cap surface — AppDelegate posts these.
-  // Both spellings: the iOS native shell (AppDelegate.swift) dispatches
-  // 'parley:remote-control' events; the native shell (AppDelegate)
-  // doing so until rebuilt. New code dispatches 'parley:remote-control'.
-  for (const evName of ['parley:remote-control']) {
-    window.addEventListener(evName, (e: Event) => {
-      const ce = e as CustomEvent<{ action?: string }>;
-      const action = ce.detail?.action;
-      if (action) dispatch(action);
-    });
-  }
-
-  // PWA surface — Media Session API. Available in modern Safari /
+  // Media Session API. Available in modern Safari /
   // Chrome / Edge. Wrapped in try/catch because the API throws if a
   // particular action isn't supported (rare but defensive).
   if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {

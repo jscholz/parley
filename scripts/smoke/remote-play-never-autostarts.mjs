@@ -3,15 +3,14 @@
 // iOS routes a 'play' to the last now-playing app for events that are
 // not a person pressing play: AirPods connecting, a phone call or Siri
 // ending, CarPlay, Control Center "resume". Parley is that app after any
-// reply. Regression (the native shell started playback without input): the native shell forwards those as
-// `parley:remote-control` play; the web Media Session handler got the
-// same event in the PWA. Both now resume ONLY a reply the user paused
+// reply. Regression (playback started without input): the web Media
+// Session handler got those as 'play'. It now resumes ONLY a reply the user paused
 // deliberately and recently (tts.remoteResumeDecision); a barge pause,
 // an aged pause, an ended reply, or a cold idle app are all inert — and
 // the old "idle play → open a call" branch is gone.
 //
 // Asserts:
-//   1. cold idle: native remote 'play' + Media Session 'play' → no /tts
+//   1. cold idle: Media Session 'play' → no /tts
 //      POST, no active reply, no call (mic not listening).
 //   2. a reply paused by a BARGE: remote 'play' leaves it paused.
 //   3. the same reply paused by the USER (bubble button): remote 'play'
@@ -59,7 +58,6 @@ export default async function run({ page, log, fail, url, mock }) {
   });
 
   const firePlay = async () => page.evaluate(() => {
-    window.dispatchEvent(new CustomEvent('parley:remote-control', { detail: { action: 'play' } }));   // CAP native path
     window.__audioSessionTest?.fireAction('play');                                                  // web Media Session path
   });
   const snapshot = async () => page.evaluate(async () => {

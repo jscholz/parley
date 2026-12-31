@@ -54,7 +54,6 @@ let getViewedRef: (() => string | null) | null = null;
  *  the proxy's engagement timestamp ages out, triggering spurious pushes
  *  for the focused chat. */
 function isMobileRuntime(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement.classList.contains('capacitor-app')) return true;
   if (typeof navigator === 'undefined') return false;
   return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 }

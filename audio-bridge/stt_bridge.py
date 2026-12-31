@@ -1243,7 +1243,7 @@ async def _handle_transcript(peer, tx: Transcript) -> None:
     bubble, dictate.ts caret anchor) treats it exactly like any other
     final. There is nothing useful the client could do differently with
     the knowledge, and a new envelope field would have to be understood
-    by the frozen CAP bundle on installed phones to be worth anything.
+    by every client to be worth anything.
     """
     # First transcript after a TTS round ended — the other half of the
     # post-TTS frame evidence (see _pcm_iter): proves the resumed frames

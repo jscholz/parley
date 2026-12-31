@@ -3,15 +3,13 @@
  * (Settings › Integrations, phase 2): start it, open the provider's
  * sign-in in a separate browser context, poll until it settles, report.
  *
- * Browser sign-in: on the web a popup window (closable, the app stays);
- * in the native shell the OS browser via the ExternalBrowser plugin, and
- * the user comes back to the app where the poll has seen the result.
+ * Browser sign-in: a popup window (closable, the app stays); the user
+ * comes back to the app where the poll has seen the result.
  * The popup is opened `noopener` and the callback page posts nothing to any
  * window: the poll wakes when the user comes back to this page (focus /
  * visibility). Only an https URL (http only for this machine) is ever opened.
  */
 import * as backend from './backend.ts';
-import { isNativeShell, openExternal } from './native/externalLinks.ts';
 import type { IntegrationFlow } from './healthModel.ts';
 import { safeBrowserUrl } from './util/safeUrl.ts';
 
@@ -34,7 +32,6 @@ export interface FlowRunOpts {
 export async function openAuthorization(raw: string): Promise<void> {
   const url = safeBrowserUrl(raw);
   if (!url) throw new Error('the sign-in address is not an https:// link; not opened');
-  if (isNativeShell()) { await openExternal(url); return; }
   // Not the `noopener` feature: with it window.open() always returns null, so the
   // fallback below opened a second tab every time. Cut the opener link by hand
   // instead (synchronously, before the provider's page can load).

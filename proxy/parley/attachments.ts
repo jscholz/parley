@@ -14,9 +14,7 @@
  * know is `application/octet-stream`. Nothing from this lane is ever
  * rendered inline — that is what lets it carry .pptx/.pdf/.html/.svg/
  * .zip/anything without the scripting worry that kept them out of the
- * media lane. The client renders a card with a Download button; under
- * the CAP shell the button hands the URL to the OS browser, because
- * WKWebView cannot save a download itself.
+ * media lane. The client renders a card with a Download button.
  *
  * Registry persists to ~/.parley/attachment-registry.json (env seam
  * PARLEY_ATTACHMENT_REGISTRY for tests). Vanished files answer 410;

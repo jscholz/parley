@@ -32,7 +32,7 @@ import * as playbackAudit from './proxy/parley/playbackAudit.ts';
 import * as uploads from './proxy/parley/uploads.ts';
 import * as storage from './proxy/parley/storage.ts';
 import { routeBackup } from './proxy/parley/backup.ts';
-import { csrfCheck, originAllowed, requestOrigin, NATIVE_SHELL_ORIGINS } from './proxy/http/csrf.ts';
+import { csrfCheck, originAllowed, requestOrigin } from './proxy/http/csrf.ts';
 import { guarded } from './proxy/http/guard.ts';
 import { routeMemoryEmbeddings } from './proxy/parley/memoryEmbeddings.ts';
 import * as docShelf from './proxy/parley/docShelf.ts';
@@ -1145,47 +1145,13 @@ async function handleRtcProxy(req, res) {
   else upReq.end();
 }
 
-// ── CORS for the Capacitor local-asset shell ────────────────────────────
-// The retired Capacitor iOS shell served its assets from capacitor://localhost and
-// reached this proxy cross-origin (see src/apiBase.ts). Browsers gate those
-// calls behind CORS, so we must echo Access-Control-* headers. We do NOT
-// open this up to `*`: the proxy is an authenticated gateway to the agent,
-// and a blanket allow would let any website a user visits script requests to
-// their host. Instead we allow only the known native-shell origins. The web
-// PWA is same-origin with the proxy, so it never needs these headers.
-//
-// Auth is bearer/token-based and the one cross-origin-relevant client fetch
-// uses credentials:'same-origin' (i.e. omitted cross-origin), so we don't
-// send Access-Control-Allow-Credentials.
-const CORS_ALLOWED_ORIGINS = NATIVE_SHELL_ORIGINS;
-
-/** Set CORS response headers when the request comes from an allowed
- *  native-shell origin. Uses res.setHeader so the values merge into every
- *  downstream res.writeHead (Node gives writeHead precedence only on
- *  conflicting keys — no handler sets Access-Control-* itself). */
-function applyCors(req: http.IncomingMessage, res: http.ServerResponse): void {
-  const origin = req.headers.origin;
-  if (origin && CORS_ALLOWED_ORIGINS.has(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', origin);
-    res.setHeader('Vary', 'Origin');
-  }
-}
-
 const requestHandler: http.RequestListener = async (req, res) => {
-  applyCors(req, res);
   // gzip for JSON bodies (newest-page history is 300–700 KB raw and went
   // over cellular uncompressed — Regression). Streams are untouched.
   installJsonCompression(req, res);
-  if (req.method === 'OPTIONS') {
-    const origin = req.headers.origin;
-    if (origin && CORS_ALLOWED_ORIGINS.has(origin)) {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      const reqHeaders = req.headers['access-control-request-headers'];
-      res.setHeader('Access-Control-Allow-Headers', reqHeaders || 'Content-Type, Authorization');
-      res.setHeader('Access-Control-Max-Age', '86400');
-    }
-    res.writeHead(204); res.end(); return;
-  }
+  // No cross-origin client: a preflight gets an empty answer and no
+  // Access-Control-* headers, so a foreign page's request never proceeds.
+  if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
   // CSRF: every state-changing request from a browser must come from this proxy's
   // own page, and a JSON body must be sent as JSON (proxy/http/csrf.ts).
   const csrf = csrfCheck(req);
@@ -1195,25 +1161,13 @@ const requestHandler: http.RequestListener = async (req, res) => {
     res.end(JSON.stringify({ error: csrf.error, message: csrf.message }));
     return;
   }
-  // Health probe for the native (Capacitor) bootstrap in mobile/webdir.
-  // Returns a READABLE, CORS-enabled sentinel so the app can verify a host
-  // is actually running THIS stack before redirecting to it. A bare socket
-  // answering — e.g. a decommissioned host still bound to :3001, or a 404
-  // — must NOT count as reachable (that's what stranded the app on a white
-  // screen after a host migration). ACAO:* lets the capacitor://localhost
-  // origin read the body cross-origin; a host without this endpoint fails
-  // the probe and the app falls back to its URL picker.
+  // Liveness sentinel: proves a host is running THIS stack (a bare socket
+  // answering, or a 404, does not count).
   if (req.method === 'GET' && req.url && /^\/health(?:\?.*)?$/.test(req.url)) {
     res.writeHead(200, {
       'Content-Type': 'application/json',
-      'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'no-store',
     });
-    // Sentinel for the CAP bootstrap's host probe. Installed shells
-    // since the 2026-08 rename accept app:'parley' (and independently
-    // match product:'parley'), so the legacy app:'sidekick' value was
-    // dropped in the identity purge.
-    //
     // `data_home` is a TEST-SAFETY sentinel, not a diagnostic: it lets
     // scripts/run-smoke.mjs prove a target is a sandbox before it starts
     // POSTing settings at it. Reports the classification only, never the

@@ -510,19 +510,6 @@
       </div>
       <div class="row-control"><input type="checkbox" id="set-composer-spellcheck" checked></div>
     </div>
-    <!-- Cap-only: posts a webkit.messageHandlers.parleyReset message
-         which Swift translates into webView.load(URLRequest(bundle))
-         to reach the bootstrap. Hidden in PWA where the server is
-         whatever URL the user typed into Safari. data-platform=cap is
-         the single source of truth — applyPlatformGates() in main.ts
-         removes non-matching rows from DOM at boot. -->
-    <div class="row" data-platform="cap">
-      <div class="row-text">
-        <label>Server URL</label>
-        <span class="hint">re-pick the backend</span>
-      </div>
-      <div class="row-control"><button type="button" id="set-reset-server" class="settings-btn settings-action-btn">Reset…</button></div>
-    </div>
   </div>
 
   <div class="settings-group" id="settings-group-agent" data-section="agent" hidden>

@@ -1,7 +1,6 @@
 // Web capture engine — getUserMedia + MediaRecorder (engine.ts contract).
 //
-// The browser half of the seam: used by the PWA and desktop, and by the
-// Capacitor shell only when the native recorder plugin is not registered.
+// The browser half of the seam: used by the PWA and desktop.
 //
 // Records the mic as a chain of ~5 s SELF-CONTAINED segments: a fresh
 // MediaRecorder per segment (overlapping recorders on the same stream) so
@@ -57,7 +56,7 @@ interface Recording {
 
 /** Holder key for the background keepalive (audio/shared/ios-specific).
  *  Held `always` for the life of a capture: the 2026-10-21 meeting was
- *  lost because the native shell's page froze five seconds after the
+ *  lost because the recorder's page froze five seconds after the
  *  screen locked, with nothing playing to keep it alive. */
 const KEEPALIVE_KEY = 'meeting';
 

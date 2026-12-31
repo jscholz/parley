@@ -363,7 +363,7 @@ def redact(text: str) -> str:
 
 
 def browser_url(url: Optional[str]) -> Optional[str]:
-    """A URL the user's browser (or the native shell) may be sent to: https, or
+    """A URL the user's browser (or the native app) may be sent to: https, or
     http on a loopback host. Printable ASCII only — no backslash, no
     credentials, no zone id — so Python's and the browser's URL parsers cannot
     disagree about the host (``http://evil.example\\@127.0.0.1/``)."""

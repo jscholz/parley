@@ -51,7 +51,7 @@ import { shortAge } from '../../drawerRowMeta.ts';
 import { mountRecentlyDeletedSection } from './recentlyDeleted.ts';
 import { closedDocs, type ClosedDocMeta } from '../docStore.ts';
 import { reopenClosedDoc, resolveDocArtifact } from '../docShelfSync.ts';
-import { externalLinkTarget } from '../../native/externalLinks.ts';
+import { externalLinkTarget } from '../../externalLinkGuard.ts';
 import type { DocShelfSnapshot } from '../docStore.ts';
 import { log } from '../../util/log.ts';
 import { toast } from '../../toast.ts';

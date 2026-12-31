@@ -5,7 +5,7 @@ import { Readable } from 'node:stream';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { BlockedUrl, browserNetworkArgs, interceptPublicRequests, previewResponse, publicTarget } from '../proxy/http/public-url.ts';
-import { csrfCheck, NATIVE_SHELL_ORIGINS } from '../proxy/http/csrf.ts';
+import { csrfCheck } from '../proxy/http/csrf.ts';
 import { handleAttachmentRegister } from '../proxy/parley/attachments.ts';
 import { handleMediaRegister } from '../proxy/parley/media.ts';
 
@@ -90,9 +90,8 @@ for (const handler of [handleMediaRegister, handleAttachmentRegister]) {
   });
 }
 
-test('HTTP(S) localhost gets no native shell CSRF or CORS exemption', () => {
+test('HTTP(S) localhost gets no CSRF exemption', () => {
   for (const origin of ['http://localhost', 'https://localhost']) {
-    assert(!NATIVE_SHELL_ORIGINS.has(origin));
     const req = { method: 'POST', headers: { host: 'proxy.example', origin } } as IncomingMessage;
     assert.equal(csrfCheck(req)?.status, 403);
     req.headers.host = 'localhost';

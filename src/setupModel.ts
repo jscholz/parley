@@ -303,7 +303,6 @@ export function countdown(expiresAt: number | undefined, nowMs: number): string 
 export type NotificationState = 'ask' | 'on' | 'ios-install' | 'blocked' | 'unsupported';
 
 export interface NotificationEnv {
-  nativePush: boolean;
   ios: boolean;
   standalone: boolean;
   supported: boolean;
@@ -315,7 +314,6 @@ export interface NotificationEnv {
  *  subscribe at all (Web Push exists only for a Home Screen app), so it
  *  gets the explanation instead of a button that could never work. */
 export function notificationState(env: NotificationEnv): NotificationState {
-  if (env.nativePush) return env.subscribed ? 'on' : 'ask';
   if (env.ios && !env.standalone) return 'ios-install';
   if (!env.supported) return 'unsupported';
   if (env.permission === 'denied') return 'blocked';

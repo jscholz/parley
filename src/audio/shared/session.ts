@@ -39,7 +39,6 @@ export {
   prepareForCapture,
   prepareForPlayback,
   isStandalone,
-  isCapShell,
   supportsBackgroundAudio,
   getKeepaliveEl,
   setListening,
@@ -77,7 +76,7 @@ export function init(opts: SessionHandlers = {}) {
   handlers = opts;
   initMediaSession();
   initLifecycleLogging();
-  log('audio session: init (standalone=', iosSpecific.isStandalone(), ', cap=', iosSpecific.isCapShell(), ')');
+  log('audio session: init (standalone=', iosSpecific.isStandalone(), ')');
 }
 
 async function initMediaSession() {

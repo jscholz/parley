@@ -136,8 +136,6 @@ const MAX_ENGINES = 4;
 const engines = new Map<string, Engine>();
 
 export function audioUrlFor(captureId: string): string {
-  // apiUrl, not a bare path — the CAP shell serves the app from its
-  // local bundle and reaches the proxy through the configured base.
   return apiUrl(`/api/parley/captures/${encodeURIComponent(captureId)}/audio`);
 }
 

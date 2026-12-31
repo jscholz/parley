@@ -257,7 +257,7 @@ async def handle_user_settings(ctx, request: web.Request) -> web.Response:
     state.set_user_setting for the exact null/float semantics); a
     mismatch returns 409 with the row's current {value, updated_at} so
     the client can 3-way-merge and retry. Omitting it keeps plain
-    last-write-wins — old clients (stale CAP bundles) stay compatible.
+    last-write-wins — the native iPhone app's prefs PUT sends no base.
     Added after the 2026-07-31 keyterms clobber incident.
 
     Bearer-authenticated (2026-10-29): these rows ARE the account's

@@ -6,7 +6,6 @@ import { icon } from './ui/icons.ts';
 import { openMessageMenu, type MessageMenuItem } from './messageMenu.ts';
 import { escapeHtml } from './util/dom.ts';
 import { apiUrl } from './apiBase.ts';
-import { isNativeShell, openExternal } from './native/externalLinks.ts';
 import { renderAgentReply, renderUserText, linkifyCaptureDocs } from './util/markdown.ts';
 import { diag, log, isDebugEnabled } from './util/log.ts';
 import { reportIncident } from './perfWatch.ts';
@@ -332,7 +331,7 @@ export function cancelPendingScrollRestores(): void { _restoreAnchorGen++; }
  *  does constantly during scroll-up backfill: `.line` rows start as 100px
  *  `contain-intrinsic-size` placeholders and settle to real heights as
  *  they become render-relevant, churning scrollHeight ±30–105px/frame.
- *  iOS WKWebView (the CAP app — the field platform) implements NO CSS
+ *  iOS WebKit (Safari and the home-screen PWA) implements NO CSS
  *  scroll anchoring, and the one app-level compensator on this path
  *  (prependHistory → restoreDomAnchor) is an ABSOLUTE re-seat whose
  *  convergence loop is gesture-cancelled (#202) — correct for
@@ -1462,7 +1461,7 @@ export function renderAttachments(attachments: LineAttachment[]): HTMLElement {
   attDiv.className = 'line-attachments';
   for (const att of attachments) {
     // Live echo: dataUrl. Durable row (user-upload lane): url, resolved
-    // against the API origin (CAP contract) — 2026-10-11.
+    // against the API origin — 2026-10-11.
     const src = att?.dataUrl || (att?.url ? apiUrl(att.url) : '');
     if (!src) continue;
     if (att?.purged) {
@@ -1550,7 +1549,6 @@ export function renderAttachments(attachments: LineAttachment[]): HTMLElement {
     }
   }
   // Download affordance for durable copies: one small link per file.
-  // (CAP's WKWebView cannot save an <a download>; hand it to the OS.)
   const durable = attachments.filter((a: any) => a?.url && !a?.purged);
   if (durable.length) {
     const row = document.createElement('div');
@@ -1562,12 +1560,7 @@ export function renderAttachments(attachments: LineAttachment[]): HTMLElement {
       a.setAttribute('download', att.fileName || '');
       a.textContent = `⤓ ${att.fileName || 'file'}${att.size ? ` (${humanSize(att.size)})` : ''}`;
       a.title = `Download ${att.fileName || 'attachment'}`;
-      a.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (!isNativeShell()) return;
-        e.preventDefault();
-        void openExternal(apiUrl(att.url!));
-      });
+      a.addEventListener('click', (e) => { e.stopPropagation(); });
       row.appendChild(a);
     }
     attDiv.appendChild(row);

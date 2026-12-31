@@ -154,7 +154,7 @@ export async function delegateSystemPush(payload: {
   return forwardRaw('/v1/push/system', 'POST', payload);
 }
 
-/** Native (APNs) device tokens from the Capacitor shell — plugin-owned store + sender. */
+/** Native (APNs) device tokens from the iPhone app — plugin-owned store + sender. */
 export async function delegateSubscribeNative(req: http.IncomingMessage, res: http.ServerResponse) {
   try {
     const body = await readBody(req);

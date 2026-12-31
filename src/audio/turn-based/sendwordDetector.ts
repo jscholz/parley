@@ -217,11 +217,10 @@ function handleError(ev: any): void {
   const err = ev?.error || ev?.message || String(ev);
   diag('[sendword] SR onerror', err);
   // Some errors are fatal — don't auto-restart. `service-not-allowed`
-  // is what WKWebView returns when the Web Speech API is gated entirely
-  // (the standalone-SR path is essentially unavailable in Capacitor).
+  // is what WebKit returns when the Web Speech API is gated entirely.
   // Without this guard, handleEnd would loop-restart forever, each restart
   // erroring immediately. The user falls back to silence-only
-  // commit on Cap, which is a valid mode.
+  // commit, which is a valid mode.
   //
   // Other fatal errors: `not-allowed` (mic permission denied),
   // `language-not-supported` (lang misconfigured). The transient

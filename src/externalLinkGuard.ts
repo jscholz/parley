@@ -8,11 +8,24 @@
  * long as it doesn't navigate the Parley viewer there." One delegated
  * capture-phase listener routes every off-origin anchor (doc reader, chat,
  * agent HTML, anything new) to a tab. Same-origin, #doc:, mailto/tel and
- * download links are untouched. The native shell keeps its own handler
- * (native/externalLinks.ts → the OS browser).
+ * download links are untouched.
  */
-import { externalLinkTarget, isNativeShell } from './native/externalLinks.ts';
 import { log, diag } from './util/log.ts';
+
+/** Pure decision: the absolute URL to open in a new tab, or null when the
+ *  page should handle the click itself (same-origin, hash, non-http). */
+export function externalLinkTarget(href: string | null | undefined, currentOrigin: string): string | null {
+  if (!href) return null;
+  let url: URL;
+  try {
+    url = new URL(href, currentOrigin);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.origin === currentOrigin) return null;
+  return url.toString();
+}
 
 let installed = false;
 
@@ -34,7 +47,6 @@ export function openInBrowser(url: string): void {
 
 export function installExternalLinkGuard(): void {
   if (installed || typeof document === 'undefined') return;
-  if (isNativeShell()) return;
   installed = true;
   document.addEventListener('click', (e: MouseEvent) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;

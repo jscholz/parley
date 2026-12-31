@@ -9,9 +9,7 @@
 //      DELETE (and on same-origin ones in every current engine). If Origin — or,
 //      without it, Referer — is present, it must be this proxy's own origin: the
 //      host the request was sent to (Host, or X-Forwarded-Host behind a TLS
-//      front such as `tailscale serve`), the old native-shell origins
-//      (capacitor://localhost …, a frozen app may still be installed), or one
-//      listed in PARLEY_TRUSTED_ORIGINS (comma-separated, for a front that
+//      front such as `tailscale serve`), or one listed in PARLEY_TRUSTED_ORIGINS (comma-separated, for a front that
 //      rewrites Host). `Origin: null` (sandboxed frames, file://) is refused.
 //      Neither header = not a browser (the native app's URLSession, the audio
 //      bridge, the backend plugin, curl, node scripts): allowed — those clients
@@ -23,20 +21,11 @@
 //      text/plain); those rely on check 1.
 //
 // The recovery key and the backup download additionally need sameOriginStrict()
-// (proxy/parley/backup.ts): not even the legacy native-shell origins.
+// (proxy/parley/backup.ts), which also refuses Sec-Fetch-Site: cross-site.
 //
 // Strip-only TS: no enums, parameter properties or namespaces.
 
 import type { IncomingMessage } from 'node:http';
-
-/** The old Capacitor/Ionic shells' asset origins (src/apiBase.ts; CAP is gone from
- *  the repo, tag cap-final, but an installed app may still call in).
- *  Ordinary HTTP(S) localhost pages follow the usual host/trusted-origin
- *  checks. Native iOS uses URLSession without a shell Origin. */
-export const NATIVE_SHELL_ORIGINS: ReadonlySet<string> = new Set([
-  'capacitor://localhost',
-  'ionic://localhost',
-]);
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -108,7 +97,7 @@ export function originAllowed(req: IncomingMessage): boolean {
   if (origin === null) return true;                         // not a browser
   const o = origin.toLowerCase().replace(/\/+$/, '');
   if (o === 'null' || !o) return false;
-  if (NATIVE_SHELL_ORIGINS.has(o) || trustedExtra().has(o)) return true;
+  if (trustedExtra().has(o)) return true;
   return isOwnOrigin(req, o);
 }
 

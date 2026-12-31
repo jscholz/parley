@@ -102,7 +102,7 @@ async function buildVendorBundles() {
   // Temml — LaTeX → MathML for math in agent replies (src/util/math.ts).
   // ~208 KB minified / ~58 KB over the wire, and NO font files: MathML is
   // laid out by the browser's own math renderer, so unlike KaTeX there is
-  // no woff2 payload to ship into the frozen CAP bundle. Dynamic-imported
+  // no woff2 payload to ship. Dynamic-imported
   // on the first math-bearing render — a transcript with no math never
   // fetches it. Cached by the SW in MATH_CACHE (sw.js).
   await esbuild.build({
@@ -179,7 +179,7 @@ async function hashBuildAssets() {
  *
  * The tracked root index.html stays pristine (it keeps working against an
  * unhashed `--watch` dev build); server.ts serves build/index.html when it
- * exists, and build-cap.mjs prefers it for the CAP app.html.
+ * exists.
  */
 async function writeHashedIndex(imports) {
   const html = await readFile(join(ROOT, 'index.html'), 'utf8');
@@ -195,8 +195,8 @@ async function writeHashedIndex(imports) {
 }
 
 /** build/version.json — { sha, builtAt }. Shown in the About panel so a
- *  device can prove which bundle it runs (CAP bundles are frozen at
- *  build time; "did the rebuild land?" needs an answer on the device). */
+ *  device can prove which bundle it runs ("did the rebuild land?" needs an
+ *  answer on the device). */
 async function writeVersionStamp() {
   let sha = 'unknown';
   try {

@@ -124,8 +124,8 @@ export function canPaint(tok: PaintToken): boolean {
  *    tap       — a sidebar row click
  *    keyboard  — arrow-nav in the session list
  *    cmdk      — a cmd-K palette pick
- *    push-tap  — a push notification the user tapped (reserved: the CAP
- *                path currently arrives as a ?chat= deep link)
+ *    push-tap  — a push notification the user tapped (reserved; taps
+ *                currently arrive as a ?chat= deep link)
  *    deep-link — a ?chat=/&msg= URL landing. The OS opened it, but a
  *                human tapped the notification that produced it, so it
  *                outranks anything programmatic.

@@ -7,8 +7,8 @@
 // verdict the server IS allowed to hand down — that a capture has been
 // finalized/discarded elsewhere, so a recorder describing it must stand
 // down. Everything about the microphone, segmentation, durability of
-// audio and its delivery belongs to the engine (engines/web.ts or
-// engines/native.ts) and is reached only through the engine contract.
+// audio and its delivery belongs to the engine (engines/web.ts) and is
+// reached only through the engine contract.
 //
 // App-global by design: nothing here is chat-scoped, so recording
 // survives session switches (§3.6 multisession property; pinned by the
@@ -25,10 +25,8 @@ import * as syncStatus from './syncStatus.ts';
 import { apiUrl } from '../apiBase.ts';
 import { log } from '../util/log.ts';
 import * as settings from '../settings.ts';
-import { SEGMENT_MS, selectEngineKind, type CaptureEngine, type EngineState, type EngineStateDetail } from './engine.ts';
+import { SEGMENT_MS, type CaptureEngine, type EngineState, type EngineStateDetail } from './engine.ts';
 import { createWebEngine, type WebSegmentSink } from './engines/web.ts';
-import { createNativeEngine, resolveNativePlugin } from './engines/native.ts';
-import { setFeedbackMuted } from '../audio/shared/feedback.ts';
 
 export interface CaptureUiState {
   active: boolean;
@@ -75,8 +73,8 @@ export interface CaptureUiState {
    *  during pause — while segment t0s stay
    *  wall-relative so transcript offsets line up with real gaps. */
   stalledSince: number | null;
-  /** Which engine is recording ('web' | 'native'); null when idle. */
-  engine: 'web' | 'native' | null;
+  /** Which engine is recording ('web'); null when idle. */
+  engine: 'web' | null;
 }
 
 export { SEGMENT_MS };
@@ -134,10 +132,6 @@ if (typeof window !== 'undefined') {
 }
 
 function emit(): void {
-  // While the native recorder owns the microphone the page plays nothing
-  // (feedback.ts setFeedbackMuted): emit() runs on every state change, so
-  // this follows start, stop and every failure path without a second list.
-  try { setFeedbackMuted('native-recording', !!state.active && engine?.kind === 'native'); } catch { /* audio module not loaded (tests) */ }
   try {
     window.dispatchEvent(new CustomEvent('parley:capture-state', { detail: { ...state } }));
   } catch { /* non-browser */ }
@@ -152,8 +146,7 @@ export function getEngineHealth(): Record<string, unknown> | null { return engin
 
 export function setBuildStamp(stamp: string | null): void { buildStamp = stamp; }
 
-/** Read the bundle's own stamp once (relative URL: the CAP shell reads
- *  ITS bundled copy, not the server's). Best-effort; null is honest. */
+/** Read the bundle's own stamp once. Best-effort; null is honest. */
 function loadBuildStamp(): void {
   if (buildStamp != null || typeof fetch !== 'function') return;
   buildStamp = '';
@@ -179,14 +172,6 @@ function webSink(): WebSegmentSink {
 
 function ensureEngine(): CaptureEngine {
   if (engine) return engine;
-  if (selectEngineKind() === 'native') {
-    const plugin = resolveNativePlugin();
-    if (plugin) {
-      engine = createNativeEngine(plugin);
-      log('[capture] engine: native (ParleyRecorder plugin)');
-      return engine;
-    }
-  }
   engine = createWebEngine(webSink());
   log('[capture] engine: web (MediaRecorder)');
   return engine;
@@ -202,7 +187,6 @@ function ensureUploader(): Uploader {
     onDropped: (_, reason) => { syncPending(); syncStatus.reportBlocked(reason); },
     onBlocked: (_, reason) => syncStatus.reportBlocked(reason),
     onAcked: (seg) => { for (const cb of ackListeners) cb(seg.captureId, seg.seq); },
-    externalPending: (captureId) => (engine?.kind === 'native' ? engine.pendingUploads(captureId) : 0),
     onNetwork: (online) => {
       syncStatus.reportNetwork(online);
       if (state.offline === !online) return;
@@ -220,7 +204,7 @@ function ensureUploader(): Uploader {
       if (state.active) {
         startHealthPings();
         startResumeReconcile();
-        engine?.kick();     // a native engine may have segments waiting on registration
+        engine?.kick();
       }
     },
     onRegisterFailed: (entry, reason) => {
@@ -263,7 +247,7 @@ export function resumePendingUploads(): void {
       const promoted = await finalizePartials().catch(() => 0);
       if (promoted) log(`[capture] promoted ${promoted} partial segment(s) a previous session left unsealed`);
       ensureUploader().kick();
-      ensureEngine().kick();   // the native engine resumes its own background uploads
+      ensureEngine().kick();
     });
 }
 
@@ -352,7 +336,6 @@ function healthSnapshot(): Record<string, unknown> {
 async function pingHealth(): Promise<void> {
   const id = state.captureId;
   if (!id || !state.registered) return;
-  // The native engine's counters and reasons live in Swift: read them now.
   try { await engine?.refresh?.(); } catch { /* report what we have */ }
   try {
     await fetch(apiUrl(`/api/parley/captures/${id}/health`), {
@@ -581,8 +564,7 @@ export async function stopMeetingCapture(): Promise<void> {
   stopHealthPings();
   await eng.stop();            // final segment durable
   // The /stop itself is the uploader's job: it fires once every segment
-  // is acked (the engine's own pending count included, for a native
-  // capture), survives a reload via the ledger row, and runs the
+  // is acked, survives a reload via the ledger row, and runs the
   // transcription pipeline. The pill's 'finishing' state is capped at
   // 15 s; the sync continues in the background — or next launch.
   const ledgerOk = await updateLedger(captureId, { stopRequested: true }).catch(() => null);

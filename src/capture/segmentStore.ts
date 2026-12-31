@@ -109,7 +109,7 @@ function openDb(idb: IDBFactory): Promise<IDBDatabase> {
 }
 
 /** The browser took the connection away underneath us. WebKit closes
- *  IndexedDB connections behind a backgrounded PWA / CAP shell (storage
+ *  IndexedDB connections behind a backgrounded PWA (storage
  *  pressure, a long sleep) and the cached handle then throws on every
  *  transaction — Regression, "Could not start recording: Failed
  *  to execute 'transaction' on 'IDBDatabase': The database connection

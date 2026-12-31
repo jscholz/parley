@@ -230,8 +230,8 @@ def test_adapter_badge_sync_gated_on_plugin_owned_push(monkeypatch):
 
 
 def test_a_second_app_is_pushed_on_its_own_topic(dispatcher, db):
-    """Two iOS apps on one Apple team (2026-12-13: the native client beside
-    the Capacitor shell). A device token is only valid for the app that got
+    """Two iOS apps on one Apple team (2026-12-13: the native client sends its
+    own bundle_id beside the configured APNS_BUNDLE_ID). A device token is only valid for the app that got
     it, so each push must carry that app's bundle id as the apns-topic; the
     key, team and environment are shared."""
     topics = []

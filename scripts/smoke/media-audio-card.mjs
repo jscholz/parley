@@ -2,8 +2,7 @@
 // audio file (POST /api/parley/media/register) and references it in its
 // reply as a markdown image; an audio extension (m4a/mp3/wav/ogg — the
 // set the media route serves with Range) must render an inline AUDIO card
-// (native controls, src resolved via apiUrl so the CAP capacitor:// origin
-// fetches from the API host, not the local bundle).
+// (native controls, src resolved via apiUrl against the API host).
 //
 // Drives the LIVE reply path: the mock backend echoes the sent text into
 // its reply_final, and handleReplyFinal's parseCardsFromText fallback

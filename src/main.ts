@@ -6,11 +6,10 @@
 import { choiceRow, callOptions, menuRow } from './ui/menuRows.ts';
 import { voiceType } from './audio/realtime/voiceProtocol.ts';
 import { handoversOpen } from './audio/realtime/liveVoice.ts';
-import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigUnreachable, onConfigChanged } from './config.ts';
+import { loadConfig, getConfig, gwWsUrl, getAppName, applyAgentLabel, applySkinning, onConfigChanged } from './config.ts';
 import { applyCapabilitiesAtBoot } from './capabilities.ts';
 import { log, diag, setDebugElement } from './util/log.ts';
-import { apiUrl, isLocalShell } from './apiBase.ts';
-import { showReconnectModal } from './reconnectModal.ts';
+import { apiUrl } from './apiBase.ts';
 import { mountDevPill, isDevMode } from './util/devMode.ts';
 import {
   waitForSwActivation,
@@ -72,7 +71,6 @@ import { installImageViewer } from './imageViewer.ts';
 import { installPhoneLinks } from './phoneLinks.ts';
 import * as inAppBanner from './notifications/inAppBanner.ts';
 import * as approvalActions from './notifications/approvalActions.ts';
-import { installExternalLinkHandler } from './native/externalLinks.ts';
 import { installExternalLinkGuard } from './externalLinkGuard.ts';
 import { installJitterWatch } from './util/jitterWatch.ts';
 import { installPerfWatch } from './perfWatch.ts';
@@ -207,8 +205,6 @@ let releaseCaptureIfActive: () => void = () => {};
  *  Supported values (single-value only for now — multi-value
  *  semantics deferred until a real second case justifies the
  *  parser; see the design discussion 2026-05-10 for context):
- *    - 'cap'      → only when running inside Cap WKWebView
- *    - 'pwa'      → only when NOT in Cap (Safari standalone, Chrome, …)
  *    - 'desktop'  → hover + fine pointer (mouse-having devices)
  *    - 'mobile'   → not-desktop
  *
@@ -216,15 +212,12 @@ let releaseCaptureIfActive: () => void = () => {};
  *  tab-focus, fire events, or be announced by AT. Platform is
  *  fixed at boot — no toggle needed. */
 function applyPlatformGates(): void {
-  const isCap = document.documentElement.classList.contains('capacitor-app');
   const isDesktop = typeof window !== 'undefined'
     && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches === true;
   document.querySelectorAll<HTMLElement>('[data-platform]').forEach(el => {
     const want = el.dataset.platform || '';
     let visible = true;
-    if (want === 'cap')          visible = isCap;
-    else if (want === 'pwa')     visible = !isCap;
-    else if (want === 'desktop') visible = isDesktop;
+    if (want === 'desktop')      visible = isDesktop;
     else if (want === 'mobile')  visible = !isDesktop;
     if (!visible) el.remove();
   });
@@ -567,11 +560,7 @@ async function boot() {
   bootMark('start');
 
   // Platform gating runs FIRST so settings.load() and downstream
-  // wiring see the post-gate DOM. Otherwise settings.ts's
-  // `document.getElementById('set-reset-server')` returns the
-  // about-to-be-removed button and attaches a click handler to a
-  // dead reference — works (because removal detaches listeners
-  // automatically) but the order is confusing to read.
+  // wiring see the post-gate DOM.
   applyPlatformGates();
   // Header / composer glyphs come from the one icon module (spec glyph
   // table): fill the data-glyph placeholders before anything queries them.
@@ -601,14 +590,8 @@ async function boot() {
   // the drawer's first render reads nicknameFor()/voiceFor().
   sessionIdentity.hydrate();
 
-  // Load config from server (keys, gateway info). In the CAP local-asset
-  // shell the app boots from bundled assets and only reaches the backend
-  // over the network — so if the saved host is down, surface a dismissible
-  // reconnect prompt instead of stranding the user. loadConfig() falls back
-  // to the last-good cached snapshot when present (boot continues); it only
-  // throws on a truly cold first-launch-offline, where we show the prompt
-  // over a bare shell.
-  if (isLocalShell()) onConfigUnreachable(() => showReconnectModal());
+  // Load config from server (keys, gateway info). loadConfig() falls back
+  // to the last-good cached snapshot when present (boot continues).
   // loadConfig() boots from the cached snapshot and refreshes in the
   // background; if the fresh one differs (renamed app, new agent
   // capabilities), re-run the two things boot applies once.
@@ -616,16 +599,7 @@ async function boot() {
     window.addEventListener(event, () => { applyAgentLabel(); sidebarMenu.applyIdentity(); });
   }
   onConfigChanged(() => { applyCapabilitiesAtBoot(); applySkinning(); sidebarMenu.applyIdentity(); });
-  try {
-    await loadConfig();
-  } catch (e: any) {
-    if (isLocalShell()) {
-      log(`boot: config unreachable and no cache (${e?.message || e}); awaiting reconnect`);
-      showReconnectModal();
-      return;
-    }
-    throw e;
-  }
+  await loadConfig();
   bootMark('loadConfig done');
   const cfg = getConfig();
   // What the agent declares it implements (audit phase 2): turn
@@ -641,17 +615,15 @@ async function boot() {
   // a "DEV" badge next to "v0.473" when localStorage.dev_mode='1'.
   // See src/util/devMode.ts for the rationale (unmissable transparency).
   mountDevPill();
-  // Fallback version label for runtimes where the service worker
-  // can't deliver a version string — Capacitor's WKWebView blocks SW
-  // registration, so #app-version stays at the "—" default forever
-  // and the long-press surface is a tiny invisible target. Also a
-  // back-stop for browsers where SW takes a long time to respond.
+  // Fallback version label for browsers where the service worker
+  // can't deliver a version string (or takes a long time to respond),
+  // so the long-press surface is not a tiny invisible target.
   // Wait briefly, then if still empty, write a generic label so the
   // long-press hit area is visibly a real button.
   setTimeout(() => {
     const vEl = document.getElementById('app-version');
     if (vEl && (vEl.textContent === '—' || vEl.textContent?.trim() === '')) {
-      vEl.textContent = (window as any).Capacitor ? 'cap' : 'live';
+      vEl.textContent = 'live';
     }
   }, 2500);
   document.addEventListener('keydown', (e) => {
@@ -851,10 +823,9 @@ async function boot() {
     installMobileTooltipSuppression();
   })();
 
-  // Lockscreen + BT-headset remote-control receiver. Cap forwards
-  // MPRemoteCommandCenter callbacks via custom events; PWA uses the
-  // Media Session API. Both feed the same dispatcher (stop = end call,
-  // play/pause = TTS reply pause/resume).
+  // Lockscreen + BT-headset remote-control receiver: the Media Session
+  // API feeds one dispatcher (stop = end call, play/pause = TTS reply
+  // pause/resume).
   remoteControl.init();
 
   // Drop a chat we're navigating AWAY from if it's an empty placeholder
@@ -1296,12 +1267,12 @@ async function boot() {
   window.addEventListener('parley:activity-changed', () => { void prewarmActivityWindows(); });
   window.addEventListener('parley:server-activity-changed', () => { void prewarmActivityWindows(); });
   void prewarmActivityWindows();
-  // Notification taps (native push via notifications/native.ts, and the
-  // service worker's notificationclick for the installed PWA) funnel here
+  // Notification taps (the service worker's notificationclick for the
+  // installed PWA) funnel here
   // instead of navigating the document. Regression: a tap called
   // location.assign / client.navigate, which reloaded an already-running
-  // app — the CAP shell came back with an unpopulated session list and
-  // every tap in a run of notifications paid a full boot. Same drill the
+  // app — it came back with an unpopulated session list and every tap in
+  // a run of notifications paid a full boot. Same drill the
   // in-app banner uses, so a cached chat opens instantly.
   const openChatFromNotification = (chatId: string, msgId: string | null): void => {
     if (!chatId) return;
@@ -1324,9 +1295,6 @@ async function boot() {
     onOpen: (chatId, msgId) => { void drillToChatMessage(chatId, msgId); },
     onAction: (chatId, action, msgId) => { void sendApprovalAction(chatId, action, msgId); },
   });
-  // Capacitor shell: target=_blank anchors are dead in WKWebView — hand
-  // off-origin links to the native Browser sheet. No-op in the PWA.
-  installExternalLinkHandler();
   installExternalLinkGuard();
   installJitterWatch();
   // Responsiveness watch (perfWatch.ts): slow frames / slow keystrokes /
@@ -1431,8 +1399,7 @@ async function boot() {
   if (btnInfo && infoPanel) {
     btnInfo.onclick = () => {
       infoPanel.classList.remove('hidden'); infoPanel.setAttribute('aria-hidden', 'false');
-      // Build stamp (2026-10-24): fetched lazily on open; relative URL so
-      // the CAP shell reads ITS bundled copy, not the server's.
+      // Build stamp (2026-10-24): fetched lazily on open.
       const stamp = document.getElementById('info-build');
       if (stamp && !stamp.dataset.loaded) {
         fetch('build/version.json', { cache: 'no-store' }).then((r) => r.ok ? r.json() : null).then((v) => {
@@ -3511,19 +3478,6 @@ async function boot() {
     btnCamera.onclick = async () => {
       if (btnCamera.disabled) return;
       plusMenu?.close();
-      // CAP shell: the web view's built-in picker shows a BLACK preview
-      // when the app's camera permission is off (iOS gives no error), so
-      // go through the native camera plugin, which asks explicitly and
-      // lets us say what is wrong. Falls back to the
-      // file input when the plugin is unavailable.
-      if (document.documentElement.classList.contains('capacitor-app')) {
-        const cam = await import('./native/cameraCapture.ts');
-        const outcome = await cam.captureWithNativeCamera();
-        if (outcome.kind === 'file') { await attachments.add(outcome.file); return; }
-        if (outcome.kind === 'denied') { status.setStatus(outcome.message, 'err'); return; }
-        if (outcome.kind === 'cancelled') return;
-        diag(`camera: native plugin unavailable (${outcome.message}) — falling back to the file input`);
-      }
       // Desktop: the file input would only open a picker, so take the
       // photo in a dialog (src/photoCapture.ts) and attach it like a file.
       if (photoCapture.usesCameraDialog()) {

@@ -156,7 +156,7 @@ let armedWithLocal = false;
 /** Start sendword detection, choosing the transcript source:
  *   - LOCAL engine: FED from the BrowserSttProvider already running for
  *     body transcription (one shared SR session).
- *   - Otherwise (server engine, CAP included): the detector opens its own
+ *   - Otherwise (server engine): the detector opens its own
  *     standalone Web Speech session. `webkitSpeechRecognition` exists in
  *     WKWebView and works there — a native SFSpeechRecognizer bridge was
  *     built on the assumption it didn't, was never registered so never
@@ -481,8 +481,7 @@ async function armRecorder(): Promise<void> {
   diag(`[turnbased] sendword config: phrase="${cfg.sendwordPhrase}" engine=${sendwordEngine} streamingEngine=${(settings.get() as any).streamingEngine} armedWithLocal=${armedWithLocal} localProvider=${!!localProvider}`);
   if (cfg.sendwordPhrase && sendwordEngine !== 'silence-only') {
     // Source selection lives in startSendword: FED from the local
-    // provider, or a standalone Web Speech session everywhere else
-    // (CAP included).
+    // provider, or a standalone Web Speech session everywhere else.
     startSendword(cfg.sendwordPhrase);
   } else {
     diag(`[turnbased] sendword skipped: phrase=${!!cfg.sendwordPhrase} engine=${sendwordEngine}`);

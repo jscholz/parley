@@ -495,9 +495,8 @@ self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const data = e.notification.data || {};
   const target = data.url || '/';
-  // The chat this notification points at, if any. Same rule as
-  // notifications/nativeModel.ts tapChatId (keep the two in sync): an
-  // explicit chat_id, else the chat carried by our own ?chat= deep link.
+  // The chat this notification points at, if any: an explicit chat_id,
+  // else the chat carried by our own ?chat= deep link.
   let chatId = typeof data.chat_id === 'string' ? data.chat_id.trim() : '';
   if (!chatId && typeof data.url === 'string') {
     const m = /[?&]chat=([^&#]+)/.exec(data.url);

@@ -168,7 +168,7 @@ test('recovery key and download refuse a request from another site, even with th
   assert.equal((await req('POST', '/api/parley/backup/download-ticket', undefined, { 'x-parley-intent': 'download-backup', ...evil })).status, 403);
   const cross = await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', 'sec-fetch-site': 'cross-site' });
   assert.equal(cross.status, 403, 'Sec-Fetch-Site cross-site');
-  // The capacitor shell origins pass the general CSRF check, not this one.
+  // A foreign scheme's origin is refused too.
   assert.equal((await req('POST', '/api/parley/backup/recovery-key', undefined, { 'x-parley-intent': 'show-recovery-key', origin: 'capacitor://localhost' })).status, 403);
   // The page itself: Origin = the host it was served from.
   const host = new URL(base).host;

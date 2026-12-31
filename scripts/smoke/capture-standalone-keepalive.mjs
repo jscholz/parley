@@ -1,16 +1,15 @@
-// Lost-meeting incidents 2026-08-27 + 2026-10-21: in the native shell
-// (<html class="capacitor-app">) the recorder's page froze within
-// seconds of the screen locking because nothing on the page was
-// playing — WKWebView reports display-mode `browser`, so the installed-
-// PWA keepalive gate never engaged there, for ANY mode. The meeting
-// recorder now holds the silent keepalive for the whole capture, from
-// the first synchronous statement of the start tap, so it is already
-// playing when the lock button is pressed. Stop/cancel release it.
+// Lost-meeting incidents 2026-08-27 + 2026-10-21: the recorder's page froze
+// within seconds of the screen locking because nothing on the page was
+// playing. In the installed (home-screen) PWA the meeting recorder holds
+// the silent keepalive for the whole capture, from the first synchronous
+// statement of the start tap, so it is already playing when the lock
+// button is pressed. Stop/cancel release it. Counterpart:
+// capture-browser-tab-no-keepalive (a plain tab never plays it).
 
 import { startComposerMeeting, waitForReady, assert } from './lib.mjs';
 
-export const NAME = 'capture-cap-shell-keepalive';
-export const DESCRIPTION = 'Native shell: a meeting recording starts the silent keepalive at once and keeps it playing in the foreground; stop releases it';
+export const NAME = 'capture-standalone-keepalive';
+export const DESCRIPTION = 'Installed PWA: a meeting recording starts the silent keepalive at once and keeps it playing in the foreground; stop releases it';
 export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
@@ -22,7 +21,7 @@ async function keepaliveState(page) {
       exists: !!el,
       playing: !!(el && !el.paused),
       holders: mod.keepaliveHolderKeys(),
-      cap: mod.isCapShell(),
+      standalone: mod.isStandalone(),
       bg: mod.supportsBackgroundAudio(),
       mediaSession: (navigator.mediaSession && navigator.mediaSession.playbackState) || null,
     };
@@ -41,20 +40,14 @@ async function poll(fn, ms, every = 100) {
 }
 
 export default async function run({ page, log }) {
-  // Exactly what WebViewDelegate.swift injects at document start.
+  // A home-screen install on iOS Safari reports navigator.standalone.
   await page.addInitScript(() => {
-    // Init scripts can run before <html> exists; stamp it the moment it does.
-    const add = () => { if (document.documentElement) document.documentElement.classList.add('capacitor-app'); };
-    add();
-    if (!document.documentElement) {
-      new MutationObserver((_m, o) => { if (document.documentElement) { add(); o.disconnect(); } })
-        .observe(document, { childList: true });
-    }
+    Object.defineProperty(Navigator.prototype, 'standalone', { configurable: true, get: () => true });
   });
   await waitForReady(page);
 
   const idle = await keepaliveState(page);
-  assert(idle.cap && idle.bg, `the shell must be detected as background-audio capable (${JSON.stringify(idle)})`);
+  assert(idle.standalone && idle.bg, `the installed PWA must be detected as background-audio capable (${JSON.stringify(idle)})`);
   assert(!idle.playing, 'nothing may play before a recording starts');
   assert(!idle.holders.includes('meeting'), 'no holder before a recording starts');
 

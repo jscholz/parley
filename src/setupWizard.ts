@@ -36,8 +36,6 @@ import { apiUrl } from './apiBase.ts';
 import { diag } from './util/log.ts';
 import * as speechCapabilities from './speechCapabilities.ts';
 import { icon } from './ui/icons.ts';
-import { isNativeShell, openExternal } from './native/externalLinks.ts';
-import { hasNativePush } from './notifications/nativeModel.ts';
 import { getPermission } from './notifications/permission.ts';
 import { getActiveSubscription, isPushSupported, subscribe as pushSubscribe } from './notifications/subscription.ts';
 import {
@@ -293,7 +291,6 @@ function glyph(name: Parameters<typeof icon>[0], size = 18): HTMLSpanElement {
 
 /** Open a provider page away from the app (never navigate the app itself). */
 async function openLink(url: string): Promise<void> {
-  if (isNativeShell()) { await openExternal(url); return; }
   window.open(url, '_blank', 'noopener,noreferrer');
 }
 
@@ -1172,7 +1169,6 @@ async function currentNotificationState(): Promise<NotificationState> {
   let standalone = false;
   try { standalone = nav.standalone === true || window.matchMedia('(display-mode: standalone)').matches; } catch { /* not standalone */ }
   return notificationState({
-    nativePush: hasNativePush(),
     ios: isIos(nav.userAgent || '', nav.platform || '', nav.maxTouchPoints || 0),
     standalone, supported: isPushSupported(), permission: getPermission(), subscribed,
   });

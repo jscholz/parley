@@ -180,6 +180,6 @@ test('health — oauthRedirectOrigin ignores X-Forwarded-* from a non-loopback p
   try {
     assert.deepEqual(oauthRedirectOrigin(req('100.64.0.7', { host: 'internal:3001', origin: 'https://parley.example.com' }, true)), { origin: 'https://parley.example.com' });
   } finally { delete process.env.PARLEY_TRUSTED_ORIGINS; }
-  // The old native shells: the origin is the host they reached.
-  assert.deepEqual(oauthRedirectOrigin(req('100.64.0.7', { host: 'parley.example.ts.net', origin: 'capacitor://localhost' }, true)), { origin: 'https://parley.example.ts.net' });
+  // A non-http(s) page origin (the retired app shell's capacitor://) is refused.
+  assert.ok('error' in oauthRedirectOrigin(req('100.64.0.7', { host: 'parley.example.ts.net', origin: 'capacitor://localhost' }, true)));
 });

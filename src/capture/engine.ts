@@ -10,16 +10,13 @@
 //     the device until the server has acknowledged it, and reports what it
 //     is doing. Platform-specific — and the only part that knows how.
 //
-// Two engines implement it:
+// One engine implements it today:
 //
 //   * engines/web.ts — getUserMedia + MediaRecorder, durability through the
 //     IndexedDB segment store, delivery through the shared uploader. Used
-//     by the PWA and desktop, where a browser page is not frozen on lock.
-//   * engines/native.ts — the Capacitor shell's Swift recorder
-//     (mobile/ios/App/App/ParleyRecorderPlugin.swift): AVAudioEngine writes
-//     segment files under the app sandbox, a background URLSession uploads
-//     them, and iOS keeps all of it running with the screen locked. The
-//     page may freeze; the recording does not.
+//     by the PWA and desktop. (The native iPhone app records in Swift and
+//     talks to the server's capture protocol directly; it does not run this
+//     code.)
 //
 // The contract is deliberately small and one-directional: the orchestrator
 // calls down, the engine reports up through `EngineHandlers`. Nothing the
@@ -86,7 +83,7 @@ export interface EngineStartOpts {
 /** Diagnostic snapshot for the health ping — honest, engine-specific
  *  fields plus the few every engine can answer. */
 export interface EngineHealth {
-  engine: 'web' | 'native';
+  engine: 'web';
   recorder_state: string;
   track_ready_state: string;
   track_muted: boolean | null;
@@ -103,7 +100,7 @@ export interface EngineHealth {
 
 export interface CaptureEngine {
   prepareAgent?(): 'clone' | 'separate' | 'restarting';
-  readonly kind: 'web' | 'native';
+  readonly kind: 'web';
   /** Synchronous, called INSIDE the user's start tap before any await:
    *  whatever a platform can only do from a user gesture (the web engine
    *  starts the silent keepalive that unlocks background play on iOS).
@@ -137,18 +134,4 @@ export interface CaptureEngine {
   /** Optional: bring health() up to date with a source that has to be
    *  asked (the native recorder's status lives in Swift). */
   refresh?(): Promise<void>;
-}
-
-/** Which engine this runtime gets. The native engine is used only inside
- *  the Capacitor shell when its recorder plugin is actually registered —
- *  Capacitor 8 does not auto-discover local plugins, so "running in the
- *  shell" is not enough (ExternalBrowserPlugin.swift, 2026-09-06). */
-export function selectEngineKind(win: any = typeof window !== 'undefined' ? window : undefined): 'web' | 'native' {
-  const cap = win?.Capacitor;
-  if (!cap) return 'web';
-  try {
-    if (typeof cap.isNativePlatform === 'function' && !cap.isNativePlatform()) return 'web';
-    if (typeof cap.isPluginAvailable === 'function' && !cap.isPluginAvailable('ParleyRecorder')) return 'web';
-  } catch { return 'web'; }
-  return 'native';
 }

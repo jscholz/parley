@@ -27,8 +27,7 @@ export default {
     div.className = 'card-image';
     const img = document.createElement('img');
     // Site-relative urls (the /api/parley/media/<id> lane) resolve
-    // against the API origin — under CAP the page origin is
-    // capacitor://localhost and a relative src 404s into the bundle.
+    // against the API origin (apiUrl).
     img.src = p.url.startsWith('/') ? apiUrl(p.url) : p.url;
     img.alt = p.alt || p.caption || '';
     img.loading = 'lazy';

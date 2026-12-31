@@ -134,8 +134,9 @@ export async function handleParleyUnsubscribe(req: any, res: any): Promise<void>
 }
 
 /** POST /api/parley/notifications/subscribe-native
- *  Capacitor iOS shell registers its APNs device token:
- *    { platform: "ios", token: "<64 hex>", userAgent? }
+ *  The native iPhone app (mobile/ios, ParleyAPI.subscribePush) registers its
+ *  APNs device token:
+ *    { platform: "ios", token: "<64 hex>", userAgent?, bundle_id? }
  *  Only the backend plugin can send APNs (it owns the token store + key), so this
  *  route exists solely in plugin-owned mode; otherwise 503. */
 export async function handleParleySubscribeNative(req: any, res: any): Promise<void> {

@@ -1,8 +1,8 @@
 // Agent-pushed media lane (2026-08-04): an agent registers a produced
 // file with POST /api/parley/media/register and references it in its
 // reply as a markdown image; a video extension must render an inline
-// VIDEO card (controls + playsInline, src resolved via apiUrl so the
-// CAP capacitor:// origin fetches from the API host, not the bundle).
+// VIDEO card (controls + playsInline, src resolved via apiUrl against
+// the API host).
 //
 // Drives the LIVE reply path: the mock backend echoes the sent text
 // into its reply_final, and handleReplyFinal's parseCardsFromText

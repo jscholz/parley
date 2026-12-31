@@ -258,12 +258,6 @@ export async function flushOutbox() {
         const caps = await import('./speechCapabilities.ts');
         if (!caps.supports(caps.get(), 'keyterms')) kt = [];
       } catch {}
-      // apiUrl: in the CAP local-asset shell the page origin is
-      // capacitor://localhost, where a relative fetch never reaches the
-      // server — WebKit rejects it pre-network with "SyntaxError: The
-      // string did not match the expected pattern" (the 2026-06-09
-      // "stalled forever" device wedge; browser PWAs were unaffected
-      // because location.origin == server there).
       const url = apiUrl(kt.length
         ? `/transcribe?${kt.map(t => 'keyterms=' + encodeURIComponent(t)).join('&')}`
         : '/transcribe');

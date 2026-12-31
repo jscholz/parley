@@ -5,17 +5,11 @@
  * a button to download it"). Nothing here renders the file; the card
  * is a name, a size when known, and a Download button.
  *
- * Download semantics by host:
- *   - browser / PWA: an <a download> to the API-origin URL — the server
- *     answers Content-Disposition: attachment, so the browser saves it.
- *   - CAP iOS shell: WKWebView cannot save a download (an <a download>
- *     silently navigates the web view to the bytes). Hand the absolute
- *     URL to the OS browser via the ExternalBrowser plugin instead —
- *     Safari/Chrome show the share sheet / save to Files.
+ * Download: an <a download> to the API-origin URL — the server answers
+ * Content-Disposition: attachment, so the browser saves it.
  */
 
 import { apiUrl } from '../../apiBase.ts';
-import { isNativeShell, openExternal } from '../../native/externalLinks.ts';
 
 function resolveUrl(url) {
   return url.startsWith('/') ? apiUrl(url) : url;
@@ -87,12 +81,7 @@ export default {
     btn.textContent = 'Download';
     btn.setAttribute('download', name || '');
     btn.setAttribute('aria-label', `Download ${name || 'attachment'}`);
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (!isNativeShell()) return;           // browser: <a download> does the job
-      e.preventDefault();
-      void openExternal(href);                // CAP: the OS browser can save it
-    });
+    btn.addEventListener('click', (e) => { e.stopPropagation(); });  // <a download> does the job
     div.appendChild(btn);
 
     container.appendChild(div);

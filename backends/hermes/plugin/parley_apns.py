@@ -115,8 +115,8 @@ def build_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     exactly like sw.js does for web push.
 
     A badge-only payload (see ``is_badge_only``) becomes ``{"aps": {"badge": N}}``
-    and nothing else: WKWebView has no Badging API, so the OS number on the
-    iOS shell can ONLY be written by APNs. The dispatcher re-sends the
+    and nothing else: the OS number on the native iPhone app's icon can
+    ONLY be written by APNs. The dispatcher re-sends the
     server's unread total this way whenever it changes (field bug
     2026-11-14: icon said 96, app said 6 — the icon was the total as of the
     last alert push and nothing ever corrected it)."""

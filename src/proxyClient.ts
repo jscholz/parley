@@ -365,7 +365,6 @@ function shouldRunBackgroundNetwork(): boolean {
 }
 
 function isLikelyMobileRuntime(): boolean {
-  if (typeof document !== 'undefined' && document.documentElement.classList.contains('capacitor-app')) return true;
   if (typeof navigator === 'undefined') return false;
   const ua = navigator.userAgent || '';
   return /Android|iPhone|iPad|iPod/i.test(ua);

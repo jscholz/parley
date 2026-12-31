@@ -22,7 +22,7 @@
 // shows "not supported".
 import { getUpstream } from './index.ts';
 import { UpstreamHTTPError } from './upstream.ts';
-import { NATIVE_SHELL_ORIGINS, requestOrigin } from '../http/csrf.ts';
+import { requestOrigin } from '../http/csrf.ts';
 
 const CHECK_ID_RE = /^[a-z0-9_-]{1,32}$/;
 
@@ -118,7 +118,7 @@ function trustedOrigins(): Set<string> {
  *    X-Forwarded-Host / X-Forwarded-Proto (first value of each);
  *  - a browser's Origin must equal that derived origin exactly (scheme too), or
  *    be listed in PARLEY_TRUSTED_ORIGINS / PARLEY_PUBLIC_ORIGIN (a front that
- *    rewrites Host); the old native-shell origins fall back to the derived one;
+ *    rewrites Host);
  *  - https only, except a loopback host (this machine itself).
  *  Returns {origin} or {error} (the request is refused; nothing is forwarded). */
 export function oauthRedirectOrigin(req: any): { origin: string } | { error: string } {
@@ -131,9 +131,9 @@ export function oauthRedirectOrigin(req: any): { origin: string } | { error: str
   const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : (req.socket?.encrypted ? 'https' : 'http');
   const derived = originOf(`${proto}://${host}`);
   const sentRaw = requestOrigin(req);
-  const sent = sentRaw && !NATIVE_SHELL_ORIGINS.has(sentRaw.toLowerCase()) ? originOf(sentRaw) : null;
+  const sent = sentRaw ? originOf(sentRaw) : null;
   let chosen: URL | null = derived;
-  if (sentRaw && !NATIVE_SHELL_ORIGINS.has(sentRaw.toLowerCase())) {
+  if (sentRaw) {
     if (!sent) return { error: 'the page this request came from is not a usable origin' };
     const trusted = trustedOrigins().has(sent.origin);
     // A TLS front on this machine that does not say X-Forwarded-Proto: the browser's

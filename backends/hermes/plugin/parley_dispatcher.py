@@ -565,11 +565,9 @@ class PushDispatcher:
         # payloads simply omit badge and sw.js leaves the OS badge to
         # the page-side reconciler.
         self.unread_total_fn = unread_total_fn
-        # Native badge sync (2026-11-14). The iOS shell's icon number is
-        # written ONLY by APNs (WKWebView has no navigator.setAppBadge,
-        # so badge.ts's syncBadge is a silent no-op there). Every alert
-        # push carries the total, but reads made on any device — or in
-        # the shell itself — changed the total without any push, and the
+        # Native badge sync (2026-11-14). The native iPhone app's icon
+        # number is written ONLY by APNs. Every alert push carries the
+        # total, but reads made on any device — or in the app itself — changed the total without any push, and the
         # icon kept the stale number forever (field: icon 96, app 6).
         # schedule_badge_sync() is called from the SAME event that makes
         # the app re-fetch (an `unread_changed` envelope), computes the

@@ -1294,46 +1294,6 @@ export function hydrate(handlers: {
     set('agentActivity', setAgentActivity.value as any);
   };
 
-  // Cap-only "Reset Server URL" — the row is removed in PWA by
-  // applyPlatformGates() (data-platform="cap" attribute), so the
-  // getElementById here returns null in PWA and the handler isn't
-  // attached.
-  //
-  // Action: post a webkit.messageHandlers.parleyReset message to
-  // the native side, which loads the bundled bootstrap with
-  // ?config=1 in the WebView. We can't navigate JS-side to
-  // capacitor://localhost from an HTTPS origin (Cap WebView blocks
-  // that scheme transition for security). The native bridge does
-  // it via webView.load(URLRequest(bundleURL)).
-  //
-  // The bootstrap reads ?config=1 to suppress auto-redirect and
-  // pre-fill with the current saved URL.
-  const setResetServer = document.getElementById('set-reset-server') as HTMLButtonElement | null;
-  if (setResetServer) {
-    setResetServer.addEventListener('click', () => {
-      // No confirm() — WKWebView silently suppresses JS dialogs
-      // without a custom UIDelegate handler, AND the action itself
-      // is benign (saved URL is preserved as the default in the
-      // bootstrap form). One tap = reset.
-      // The native handler is parleyReset (renamed 2026-08-20; the
-      // rebuilt app has been installed since, so no legacy fallback).
-      const handlers = (window as any).webkit?.messageHandlers;
-      const handler = handlers?.parleyReset;
-      log(`[settings] reset-server tap (handler=${!!handler})`);
-      if (handler && typeof handler.postMessage === 'function') {
-        try { handler.postMessage({}); }
-        catch (e: any) { console.warn('[settings] parleyReset postMessage failed:', e?.message || e); }
-      } else {
-        // No bridge — likely a misconfigured Cap build (or developer
-        // pointed Cap at a URL that bypasses the bundled bootstrap).
-        // Fall back to the JS-side navigation (works in Capacitor's
-        // own dev mode and is harmless in real builds).
-        try { window.location.href = 'capacitor://localhost/?config=1'; }
-        catch (_) { /* noop */ }
-      }
-    });
-  }
-
   // Settings panel toggle — #sb-settings, an item of the sidebar footer menu
   // (src/sidebarMenu.ts; it was a footer button until 2026-12-14).
   // Panel is a modal overlay (same shape as #info-panel); close via X button,

@@ -51,7 +51,7 @@ test('flow settled', () => {
 });
 
 test('notifications: an iPhone browser tab gets the Home Screen explanation, never a button', () => {
-  const base: NotificationEnv = { nativePush: false, ios: false, standalone: false, supported: true, permission: 'default', subscribed: false };
+  const base: NotificationEnv = { ios: false, standalone: false, supported: true, permission: 'default', subscribed: false };
   assert.equal(notificationState(base), 'ask');
   assert.equal(notificationState({ ...base, ios: true, supported: false, permission: 'unavailable' }), 'ios-install');
   assert.equal(notificationState({ ...base, ios: true, supported: true }), 'ios-install', 'even if the tab exposes the API');
@@ -60,8 +60,6 @@ test('notifications: an iPhone browser tab gets the Home Screen explanation, nev
   assert.equal(notificationState({ ...base, permission: 'denied' }), 'blocked');
   assert.equal(notificationState({ ...base, permission: 'granted', subscribed: true }), 'on');
   assert.equal(notificationState({ ...base, permission: 'granted', subscribed: false }), 'ask');
-  assert.equal(notificationState({ ...base, nativePush: true, ios: true }), 'ask');
-  assert.equal(notificationState({ ...base, nativePush: true, subscribed: true }), 'on');
 });
 
 test('isIos covers iPadOS reporting as a Mac', () => {

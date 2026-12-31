@@ -1,7 +1,6 @@
 /**
  * @fileoverview Which agent-supplied URLs may leave the app (window.open, an
- * anchor's href, the native shell's openExternal): `https:` anywhere, `http:`
- * only for this machine (a loopback host). Everything else — javascript:,
+ * anchor's href): `https:` anywhere, `http:` only for this machine (a loopback host). Everything else — javascript:,
  * data:, file:, custom OS schemes, plain http to another host — is null, and
  * the caller renders it as inert text. Review finding 6 (2026-12-25).
  */

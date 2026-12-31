@@ -129,6 +129,7 @@ test('csrf: a cross-origin request is refused whatever its body type or method',
   assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', origin: 'null' }), 403);
   assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', referer: 'https://evil.example/page' }), 403);
   assert.equal(await post('/api/rtc/offer', '{}', { 'content-type': 'application/json', ...evil }), 403);
+  assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json', origin: 'capacitor://localhost' }), 403, 'the retired app shell origin');
 });
 
 test('csrf: a JSON route takes only JSON, even from the page itself or a non-browser client', async () => {
@@ -145,7 +146,6 @@ test('csrf: the app, the native app, loopback tools and fronts keep working', as
   assert.equal(await post('/api/debug/logs', LOG, { ...json, referer: `${base}/?debug=1` }), 204, 'Referer only');
   assert.equal(await post('/api/debug/logs', LOG, json), 204, 'no Origin: URLSession, the bridge, the plugin, curl');
   assert.equal(await post('/api/debug/logs', LOG, { 'content-type': 'application/json; charset=utf-8' }), 204);
-  assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'capacitor://localhost' }), 204, 'the old native shell');
   assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://box.your-tailnet.ts.net', 'x-forwarded-host': 'box.your-tailnet.ts.net' }), 204,
     'behind tailscale serve / a TLS front');
   assert.equal(await post('/api/debug/logs', LOG, { ...json, origin: 'https://box.example.ts.net' }), 204, 'PARLEY_TRUSTED_ORIGINS');

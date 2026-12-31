@@ -1014,12 +1014,10 @@ function setCursor(pos: number): void {
   lastSel = [pos, pos];
 }
 
-/** Bring the caret into view as the first words of a segment stream in.
- *  Not on the iPhone shell (.capacitor-app): focusing pops the keyboard. */
+/** Bring the caret into view as the first words of a segment stream in. */
 function focusComposer(): void {
   if (!composerInput) return;
-  const isCap = typeof document !== 'undefined' && document.documentElement.classList.contains('capacitor-app');
-  if (isCap || document.activeElement === composerInput) return;
+  if (document.activeElement === composerInput) return;
   updating = true;
   try { (composerInput as any).focus({ preventScroll: true }); } catch { /* no focus options */ } finally { updating = false; }
 }

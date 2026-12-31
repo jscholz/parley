@@ -1,5 +1,5 @@
-// Counterpart of capture-cap-shell-keepalive: in a plain browser tab
-// (not installed, not the native shell) the keepalive stays OFF during
+// Counterpart of capture-standalone-keepalive: in a plain browser tab
+// (not installed) the keepalive stays OFF during
 // a meeting recording. Browser tabs get no lock-screen treatment from
 // it, and on desktop Chrome the element interferes with SpeechSynthesis.
 

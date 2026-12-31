@@ -214,7 +214,7 @@ def test_cas_numeric_base_against_missing_row_is_409(db):
 
 
 def test_absent_base_keeps_last_write_wins(db):
-    # Old clients (stale CAP bundle) send no base — behavior unchanged.
+    # Clients that send no base (the native app's prefs PUT) — behavior unchanged.
     _post(db, {"key": "k", "value": ["v1"]})
     resp = _post(db, {"key": "k", "value": ["v2"]})
     assert resp.status == 200

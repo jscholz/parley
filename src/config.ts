@@ -17,17 +17,8 @@ import { apiUrl, apiHost } from './apiBase.ts';
 let cfg = null;
 
 /** localStorage key for the last-good /config snapshot. Lets the app boot
- *  from cache when the backend is unreachable (CAP local-asset shell), so
- *  the user can still interact locally while deciding whether to reconnect
- *  or re-point at a new host. */
+ *  from cache without waiting on a slow or unreachable backend. */
 const CONFIG_CACHE_KEY = 'parley_config_cache'; // migrated from parley_config_cache
-
-/** Optional hook fired when the live /config fetch fails. Lets the shell
- *  surface a reconnect affordance without config.ts importing UI code. */
-let unreachableHandler: ((err: Error) => void) | null = null;
-export function onConfigUnreachable(fn: (err: Error) => void) {
-  unreachableHandler = fn;
-}
 
 function readCachedConfig() {
   try {
@@ -73,8 +64,7 @@ export function configRefreshed(): Promise<void> { return refreshing ?? Promise.
  * 2026-12-05; rig: /config delayed 3 s → app dead for 3 s, every other
  * request delayed 3 s → no delay at all).
  *
- * A refresh that fails keeps the snapshot and fires `onConfigUnreachable`
- * (the shell's reconnect prompt), as the blocking fetch did.
+ * A refresh that fails keeps the snapshot.
  */
 export async function loadConfig() {
   const cached = readCachedConfig();
@@ -90,9 +80,7 @@ export async function loadConfig() {
     if (JSON.stringify(next) !== bootedWith) {
       try { changedHandler?.(next); } catch { /* an applier's own problem */ }
     }
-  }).catch((err) => {
-    try { unreachableHandler?.(err instanceof Error ? err : new Error(String(err))); } catch { /* noop */ }
-  });
+  }).catch(() => { /* keep the cached snapshot */ });
   return cfg;
 }
 
@@ -111,8 +99,7 @@ export function peekConfig(): any | null {
 /** Test seam: set the loaded config without a network. */
 export function __setForTest(next: any) { cfg = next; }
 
-/** Gateway WS URL derived from the API host (the remote host in the CAP
- *  local-asset shell; the page hostname in a browser PWA). */
+/** Gateway WS URL derived from the API host (the page hostname). */
 export function gwWsUrl() {
   return `wss://${apiHost()}:18789/ws`;
 }

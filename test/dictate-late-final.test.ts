@@ -40,10 +40,6 @@ import type {
 // Document stub — dictate.ts does:
 //   document.addEventListener('selectionchange', onUserSelectionChange)
 //   if (document.activeElement !== composerInput) return
-//   document.documentElement.classList.contains('capacitor-app')
-//     (Cap platform gate added 2026-05-09 for the iOS keyboard race fix —
-//      stub the classList as a static no-Cap browser; the test never
-//      exercises the Cap branch.)
 const docListeners: Record<string, Array<(ev: any) => void>> = {};
 let activeElementRef: any = null;
 (globalThis as any).document = {
