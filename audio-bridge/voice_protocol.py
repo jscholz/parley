@@ -29,6 +29,7 @@ class VoiceEvent(TypedDict, total=False):
     muted: bool
     recorder_ms: int
     echoCancelled: bool
+    callCues: str
     continuous_pcm: bool
     agentLabel: str
     agentAliases: list[str]
@@ -78,7 +79,7 @@ def _fields(kind: str, transport: Transport):
     return {
         "start": (dict(mode=str, meeting=str, capture_id=str, chat_id=str, liveCallSave=str, muted=bool),
                   dict(**admission, continuous_pcm=bool)),
-        "offer": (dict(mode=str, sdp=str), dict(**admission, run_id=str, variant=str, meeting=str, chat_id=str, capture_id=str,
+        "offer": (dict(mode=str, sdp=str), dict(**admission, callCues=str, run_id=str, variant=str, meeting=str, chat_id=str, capture_id=str,
                                                liveCallSave=str, conv_name="nullable", voice=str, keyterms=list)),
         "answer": (dict(sdp=str, peer_id=str), dict(mode=str)),
         "ack": (dict(seq=int), {}),

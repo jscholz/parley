@@ -6,7 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { delegationsOpen, handoverCue, newHandoverCueState } from './handoverCues.ts';
+import { delegationsOpen, handoverCue, newHandoverCueState, readyCue } from './handoverCues.ts';
 import { CALL_CUE_PEAK, callCueNotes, callCuePeak, playCallCue, scheduleCallCue } from '../shared/feedback.ts';
 
 const delegation = (state: string) => ({ type: 'live-delegation', state });
@@ -58,6 +58,32 @@ describe('hand-over cue rule', () => {
   });
 });
 
+describe('ready tone rule', () => {
+  const listening = { type: 'listening' };
+  it("a call's first listening sounds the ready tone, once; a reconnect's listening does not", () => {
+    const state = newHandoverCueState();
+    const heard = [listening, { type: 'live-state', state: 'reconnecting' }, { type: 'live-state', state: 'ready' }, listening, listening]
+      .map(ev => readyCue(ev, state, false));
+    assert.deepEqual(heard, ['ready', null, null, null, null]);
+    // A new call starts over.
+    assert.equal(readyCue(listening, newHandoverCueState(), false), 'ready');
+  });
+
+  it('never in a meeting, never for other events', () => {
+    const state = newHandoverCueState();
+    assert.equal(readyCue(listening, state, true), null);
+    assert.equal(readyCue({ type: 'live-delegation' }, state, false), null);
+    assert.equal(readyCue(listening, state, false), 'ready', 'a meeting listening did not use up the call tone');
+  });
+
+  it("the ready tone is the listening chime's two rising notes (440 -> 523 Hz)", () => {
+    assert.deepEqual(callCueNotes('ready').map(n => n.hz), [440, 523]);
+    const { ctx, oscillators } = fakeContext();
+    scheduleCallCue('ready', ctx as unknown as BaseAudioContext, 10, 0.063);
+    assert.deepEqual(oscillators.map(o => o.hz), [440, 523]);
+  });
+});
+
 function fakeContext() {
   const events: { node: number; what: string; value: number; at: number }[] = [];
   const oscillators: { hz: number; start: number; stop: number; type: string }[] = [];
@@ -103,7 +129,7 @@ describe('the cues themselves', () => {
   });
 
   it('every note fades in from and out to zero inside its length, straight into the output', () => {
-    for (const name of ['handover', 'answer'] as const) {
+    for (const name of ['ready', 'handover', 'answer'] as const) {
       const { ctx, events, oscillators } = fakeContext();
       scheduleCallCue(name, ctx as unknown as BaseAudioContext, 10, 0.063);
       const notes = callCueNotes(name);

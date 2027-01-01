@@ -166,11 +166,19 @@ export default async function run({ page, mock }) {
   const doc = { source: 'capture', capture_id: captureId, path: '/captures/' + captureId + '/transcript.md', format: 'markdown' };
   const reader = page.locator('#doc-drawer-body .doc-drawer-content');
   const event = ev => page.evaluate(ev => window.captionChannel.onmessage({ data: JSON.stringify(ev) }), ev);
+  // A meeting never sounds the call's ready tone (the room would hear it), and
+  // never asks the bridge to render call cues into its audio.
+  assert.equal(offer.callCues, undefined);
+  await page.evaluate(() => { window.__TEST_FEEDBACK_LOG__ = []; });
+  await event({ type: 'live-state', state: 'ready' });
+  await event({ type: 'listening' });
   await event({ type: 'live-transcript', role: 'user', text: 'Hello', is_final: true });
   await event({ type: 'live-reply-held' });
   await page.waitForSelector('#meeting-voice.held');
   await event({ type: 'live-transcript', role: 'assistant', item_id: 'a', text: 'Let me check that for you.', is_final: true });
   await page.waitForSelector('#meeting-voice.speaking');
+  // Later events have been handled, so a ready tone would be on the record by now.
+  assert.deepEqual(await page.evaluate(() => window.__TEST_FEEDBACK_LOG__.map(e => e.type).filter(t => t.startsWith('call-cue:'))), []);
   assert.equal(await page.evaluate(() => window.captionTrack.enabled), true);
   assert.equal(offer.echoCancelled, true);
   assert.ok(await page.evaluate(async () => {

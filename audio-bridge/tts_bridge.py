@@ -33,6 +33,7 @@ import logging
 import time
 from typing import Any, AsyncIterator, Callable, Optional
 
+import live_cues
 from config import VoiceConfig
 from providers import get_tts_provider
 
@@ -420,6 +421,10 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
         # so what is recorded is what the user heard (live_recording.py).
         self.on_live_frame: Optional[Callable[[str, bytes], None]] = None
         self.on_frame: Optional[Callable[[bytes], None]] = None
+        # PCM mixed onto the next outgoing frames, whatever they carry
+        # (reply audio or silence): a live call's cues (live_cues.py), so
+        # they leave in the same track as the voice and never shift it.
+        self._overlay = bytearray()
 
     @property
     def sample_position(self) -> int:
@@ -447,6 +452,16 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             self._frame_queue.put_nowait((item, pcm_bytes) if item is not None and self.on_live_frame else pcm_bytes)
         except asyncio.QueueFull:
             pass
+
+    def overlay(self, pcm_bytes: bytes) -> None:
+        """Mix ``pcm_bytes`` onto the frames about to go out, from the
+        next one on, over whatever they carry. Queues nothing, so the
+        audio already queued keeps its timing and its items."""
+        if self._closed or not pcm_bytes:
+            return
+        pending = bytes(self._overlay)
+        mixed = live_cues.mix(pcm_bytes + bytes(max(0, len(pending) - len(pcm_bytes))), pending)
+        self._overlay = bytearray(mixed)
 
     async def feed_async(self, pcm_bytes: bytes) -> None:
         """Async push that BLOCKS when the queue is full — true
@@ -505,6 +520,9 @@ class PCMTrack(MediaStreamTrack):  # type: ignore[misc]
             self._last_nonsilent_at = now
         except asyncio.QueueEmpty:
             pcm = self._silence
+        if self._overlay:
+            pcm = live_cues.mix(pcm, bytes(self._overlay[:self.frame_bytes]))
+            del self._overlay[:self.frame_bytes]
         if self.on_frame is not None:
             try:
                 self.on_frame(pcm)

@@ -119,6 +119,8 @@ class BridgeLink:
         self.asking = {}    # call id -> the row meta of a hand-over the agent is still answering
         self.returned = {}  # call id -> the row meta of a recent hand-over whose ask has returned
         self.restarts = {}  # utterance id -> the user_message_id of the hand-over a steer withdrew
+        # utterance id -> the reply it interrupted, until its transcript is judged (watch_interrupter)
+        self.interrupters = {}
         cfg = port.context.config
         url, model, token = cfg.decider_url, cfg.decider_model, cfg.token
         self.relay = OpenAICompatibleDecider(url, model, token, {"reasoning_effort": "none"})
@@ -251,8 +253,39 @@ class BridgeLink:
                     if len(self.restarts) > 32:
                         del self.restarts[next(iter(self.restarts))]
 
+    def watch_interrupter(self, uid, reply, cause):
+        """Log, once its transcript is judged, what became of an utterance
+        that interrupted a reply: whether the self-speech filter found it to
+        be the agent's own words (all removed), and how long it was."""
+        self.interrupters[uid] = dict(reply=reply, cause=cause, stripped=0)
+        while len(self.interrupters) > 32:
+            del self.interrupters[next(iter(self.interrupters))]
+
+    def _interrupter_outcome(self, event):
+        kind, uid = event["type"], event.get("utterance_id")
+        watch = getattr(self, "interrupters", {}).get(uid) if uid else None
+        if watch is None:
+            return
+        text = event.get("text") if isinstance(event.get("text"), str) else ""
+        if kind == "assist.stripped":
+            watch["stripped"] += len(text)
+            return
+        if kind not in ("assist.dropped", "assist.transcript"):
+            return
+        del self.interrupters[uid]
+        if kind == "assist.dropped":
+            reason = event.get("reason") or "implausible"
+            logging.info("[live] interruption of reply %s (%s) by utterance %s: transcript dropped, "
+                         "self_speech_removed_all=%s reason=%s chars=%d",
+                         watch["reply"], watch["cause"], uid, reason == "self_speech", reason, len(text))
+        else:
+            logging.info("[live] interruption of reply %s (%s) by utterance %s: transcript kept, "
+                         "self_speech_removed_all=False chars=%d self_speech_stripped_chars=%d",
+                         watch["reply"], watch["cause"], uid, len(text), watch["stripped"])
+
     def log(self, event):
         kind = event["type"]
+        self._interrupter_outcome(event)
         if kind == "assist.audit_shadow":
             agree = event.get("separate") == event.get("merged")
             logging.info("[assist] shadow utterance=%s separate=%s (%d ms) merged=%s (%d ms) %s%s",

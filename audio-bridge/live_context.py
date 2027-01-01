@@ -7,6 +7,7 @@ from typing import Dict, Mapping, Optional
 
 from agent_turn import DEFAULT_TIMEOUT_S
 from config import ProviderSpec
+import live_cues
 
 DEFAULT_TRANSCRIBE_MODEL = "gpt-transcribe"
 
@@ -42,6 +43,13 @@ class LiveConfig:
     # False: do not take a client's word that its echo is already cancelled;
     # the voice server cancels echo itself for every call and meeting.
     trust_client_echo: bool = True
+    # A call opens with a short spoken line (greeting.py). Off: the client
+    # sounds a ready tone instead (live_cues.py). PARLEY_LIVE_GREETING=1.
+    greeting: bool = False
+    # Clients that do not declare callCues get the ready and answer cues
+    # rendered into the call audio, and no `answering` event (live_cues.py).
+    # PARLEY_LIVE_LEGACY_CUES=0: render nothing for them, send `answering`.
+    legacy_cues: bool = True
 
     @classmethod
     def from_env(cls, environ: Optional[Mapping[str, str]] = None, *, save=None, meeting=None) -> "LiveConfig":
@@ -84,6 +92,8 @@ class LiveConfig:
             lead_s=lead_s,
             dump_dir=env.get("PARLEY_LIVE_DUMP_DIR"),
             trust_client_echo=(get("PARLEY_LIVE_TRUST_CLIENT_ECHO") or "1").lower() not in ("0", "false", "no", "off"),
+            greeting=(get("PARLEY_LIVE_GREETING") or "0").lower() in ("1", "true", "yes", "on"),
+            legacy_cues=(get("PARLEY_LIVE_LEGACY_CUES") or "1").lower() not in ("0", "false", "no", "off"),
             url=get("PARLEY_LIVE_URL") or "",
             api_key=get("PARLEY_LIVE_API_KEY"),
             model=get("PARLEY_LIVE_MODEL"),
@@ -168,6 +178,8 @@ class StartContext:
     stt_spec: Optional[ProviderSpec] = None
     muted: bool = False
     client_echo_cancelled: bool = False
+    # Who sounds the call's cues: live_cues.STREAM, OUTPUT or LEGACY.
+    call_cues: str = ""
 
     @classmethod
     def admit(cls, config, peer_id, payload, *, chat_id=None, proxy_url=None, stt_spec=None, muted=False):
@@ -182,4 +194,5 @@ class StartContext:
         return cls(config, peer_id, chat_id, proxy_url, capture, url,
                    offset if isinstance(offset, int) and 0 <= offset < 2**53 else 0,
                    declared and config.trust_client_echo, Identity(config.meeting or "").updated(payload),
-                   stt_spec, muted, client_echo_cancelled=declared)
+                   stt_spec, muted, client_echo_cancelled=declared,
+                   call_cues=live_cues.mode(payload.get("callCues")))

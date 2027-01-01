@@ -9,7 +9,6 @@ from test_live_voice import live_call, until
 from fake_realtime import FakeProxy, FakeRealtimeServer
 from fakes import serve
 from providers import Transcript
-import greeting
 import live_assist
 import live_session
 import live_voice
@@ -480,7 +479,7 @@ async def test_relay_decides_and_a_completed_call_reply_stands(monkeypatch, cust
             # as a correction (sage_assist one-answer rule, 2026-12-24).
             await asyncio.sleep(0.5)
             assert not proxy.posts
-            assert [e["query"] for e in server.sent("sage.inject")] == [greeting.QUERY]
+            assert [e["query"] for e in server.sent("sage.inject")] == []  # no opening line by default
 
 
 @pytest.mark.asyncio

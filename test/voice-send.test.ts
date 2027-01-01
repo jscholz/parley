@@ -20,7 +20,7 @@ for (const [actual, original] of [
   [callOffer(local, { mode: 'live', profile, liveCallSave: 'full', sessionId: 's', chatId: 'c',
     keyterms: ['a'], voice: 'v', echoCancelled: true }),
     { sdp: 'mock', type: 'offer', mode: 'live', liveCallSave: 'full', ...profile,
-      conv_name: 's', keyterms: ['a'], voice: 'v', chat_id: 'c', echoCancelled: true }],
+      conv_name: 's', keyterms: ['a'], voice: 'v', chat_id: 'c', echoCancelled: true, callCues: 'output' }],
   [meetingOffer(local, profile, 'cap', 100, false, 'c'),
     { type: 'offer', capture_id: 'cap', recorder_ms: 100, sdp: 'mock', mode: 'live',
       meeting: 'A', echoCancelled: false, ...profile, chat_id: 'c', liveCallSave: 'off' }],

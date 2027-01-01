@@ -43,7 +43,10 @@ The modules in `audio-bridge/` divide the work as follows.
   tools and idle handling. It gives `BridgeLink` an `AssistPort` and the
   transcriber receives a `SttPort`. These callbacks carry provider commands,
   transcripts, health events and diagnostics.
-- `greeting.py` picks the short line a call opens with (see "Greeting").
+- `greeting.py` picks the short line a call opens with, only with
+  `PARLEY_LIVE_GREETING=1` (see "Greeting").
+- `live_cues.py` renders the call cues into the call audio for clients that
+  ask (see §Call cues).
 
 To **add a transport**, implement `VoiceIO`, validate its start message and
 construct `VoiceSession(context, io, sinks_for(context))`. Start the agent
@@ -484,40 +487,64 @@ that convention once at ingestion. The clients use quote matching,
 nearest-line placement and last-line parsing only for older rows
 without this metadata. Client-owned checks use the verdict from `sage_assist`.
 
-### Hand-over cues
+### Call cues
 
-A call sounds two short synthesised cues so a listener knows the agent is
-involved before anything is said:
+A call sounds three short synthesised cues, so a listener knows where the
+call stands before anything is said:
 
+* **ready** — the `listening` chime's two rising notes (A4→C5, 70 + 80 ms)
+  once per call, when the call is first ready to listen (the first
+  `listening` the client hears). Never on a reconnect. It replaced the
+  spoken greeting (§Greeting).
 * **hand-over** — one soft low note (D4, 150 ms) on `live-delegation`
   `started`: the question has gone to the agent, the moment its "Asked the
   agent" row appears. One per hand-over; the supervisor's other decisions
   never reach the client.
-* **answer** — two quick rising notes (B4→E5, 2×90 ms) on
-  `live-delegation` `answering`. The bridge sends it once per hand-over,
-  when the server's `sage.unit` first admits that hand-over's result into a
-  reply (`admitted: [{kind: "result" | "inject"}]`). That unit precedes the
+* **answer** — two quick rising notes (B4→E5, 2×90 ms) when the server's
+  `sage.unit` first admits a hand-over's result into a reply
+  (`admitted: [{kind: "result" | "inject"}]`). That unit precedes the
   reply's audio, so the cue lands just before the answer. It is played
-  before **every** spoken hand-over result. Whether the voice had already
-  answered the question is not something the call can tell reliably, so
-  this is a consistent "answer arriving" cue.
+  before **every** spoken hand-over result (whether the voice had already
+  answered is not something the call can tell reliably). Once per
+  hand-over.
 
-Both are quiet (about −24 dBFS peak at the default feedback volume, scaled
-by it, silent at 0) with linear fades at each end. They play only in calls,
-never in meetings (the room would hear them). They are made on the
-client and never mixed into anything it sends. Web schedules them on the
-call's own Web Audio output (`realtime.ts callOutputContext`): on iOS that
-is the graph the voice plays through, which is the echo canceller's
-reference. Desktop Chromium plays the voice from an `<audio>` element, so
-the cue goes to the shared context on the same output device. Whether
-the browser's canceller includes that output is not verified; headphones
-make it moot. The iPhone app has no Web Audio graph for the call: WebRTC
-plays the voice itself. It plays the cue with an `AVAudioPlayer` in the
-call's audio session. Unless the output is wired headphones, it holds the
-microphone track silent for the cue plus 150 ms, so the cue cannot reach
-the server whether or not the echo canceller hears it. The app has no
-sound setting; the level is baked in. On a device, it is not yet verified
-whether voice processing ducks the cue, or whether the hold clips speech.
+All are quiet (about −24 dBFS peak; on the web scaled by the feedback
+volume, silent at 0 or while feedback is muted) with linear fades at each
+end, and never play in a meeting (the room would hear them).
+
+**Where they are made.** A cue must reach the loudspeaker through the same
+output as the agent's voice, so the phone's echo canceller has it as
+far-end audio. A cue played by a second player beside the call is outside
+the canceller's reference: on 2027-01-01 the iPhone app's `AVAudioPlayer`
+cues coincided with the only two microphone leaks of a call (the answer's
+first words at full level right after the answer cue). The client declares
+in its live offer who makes them (`callCues`):
+
+* `stream` (the iPhone app): the bridge renders all three
+  (`audio-bridge/live_cues.py`) into the call audio it sends. Ready and
+  hand-over are mixed onto the outgoing frames (`PCMTrack.overlay`), over
+  whatever is playing, without moving it. The answer cue is queued as
+  plain frames plus 60 ms of quiet ahead of the answer's first frame, so it
+  cannot overlap its first words; it is skipped if some of that reply's
+  audio already went out. Cue frames carry no reply id: no playout marker
+  or playback report counts them. The app plays no cue of its own.
+* `output` (the web): the page schedules them on the call's own Web Audio
+  output (`realtime.ts callOutputContext`, `liveVoice.ts`), from
+  `listening` and `live-delegation` `started` / `answering`. On iOS Safari
+  that graph is the one the voice plays through. Desktop Chromium plays the
+  voice from an `<audio>` element, so the cue goes to the shared context on
+  the same output device; whether the browser's canceller includes it is
+  not verified, and headphones make it moot. In a live call the ready cue
+  replaces the `listening` WAV chime (a separate element).
+* absent (a client that predates the field: the iPhone build of
+  2026-12-25, a web page loaded before this change): the bridge renders
+  ready and answer into the call audio and does **not** send
+  `live-delegation` `answering`, the event such a client sounds its own
+  answer cue on. Its own hand-over cue rides on `started`, which also
+  drives its working status, so the bridge cannot switch that one off.
+  `PARLEY_LIVE_LEGACY_CUES=0` restores the old behaviour for these clients
+  (nothing rendered, `answering` sent). An old web page hears both its own
+  `listening` chime and the rendered ready tone until it is reloaded.
 
 ## 8. Errors and lifetime
 
@@ -873,7 +900,7 @@ handshakes have the same readers as `agent-profile`.
 
 | Direction | Transport | Type | Fields | Readers and meaning |
 |---|---|---|---|---|
-| Client → bridge | Signaling | `offer` | `mode: live`, `sdp`, `chat_id?`, `conv_name?`, `session_id?`, `liveCallSave?`, `keyterms?`, `voice?`, `echoCancelled?`, profile, `meeting?`, `capture_id?`, `recorder_ms?` | Signaling selects live mode and sets remote SDP. It reads nullable conversation name or legacy session ID, filters vocabulary, and stores the TTS voice (live provider voice comes from configuration). StartContext takes chat routing and echo status. Live STT uses agent names for keyterms. Proxy and LiveConfig enforce saving (text by default, full or off, meetings off). Meeting fields follow the start row. |
+| Client → bridge | Signaling | `offer` | `mode: live`, `sdp`, `chat_id?`, `conv_name?`, `session_id?`, `liveCallSave?`, `keyterms?`, `voice?`, `echoCancelled?`, `callCues?`, profile, `meeting?`, `capture_id?`, `recorder_ms?` | Signaling selects live mode and sets remote SDP. It reads nullable conversation name or legacy session ID, filters vocabulary, and stores the TTS voice (live provider voice comes from configuration). StartContext takes chat routing, echo status and who makes the call cues (`callCues`: `stream` from the iPhone app, `output` from the web, §Call cues). Live STT uses agent names for keyterms. Proxy and LiveConfig enforce saving (text by default, full or off, meetings off). Meeting fields follow the start row. |
 | Bridge → client | Signaling | `answer` | `peer_id`, `sdp`, `mode` | Web and phone use peer ID for ICE and teardown and SDP for remote description. Web uses type, phone assumes answer. Neither needs the returned mode. |
 | Client → bridge | Socket | `start` | `mode: live`, `liveCallSave: off`, `meeting`, `capture_id`, `chat_id`, `muted`, `continuous_pcm?`, `recorder_ms?`, `echoCancelled?`, profile | Proxy checks invitation, active capture and linked chat, replaces meeting and agent labels. MeetingSocket validates mode, save, IDs, label and initial mute. StartContext routes transcript to capture, aligns recorder offset (default 0 ms), sets identity and echo handling (default raw). VoiceSession uses mute and continuous PCM (default false) for audio gating and partial packets. |
 | Bridge → client | Socket | `ready` | `speak_control` | Proxy opens binary forwarding on type. MeetingAgent requires true before audio or controls. This replaces the first ready state. |
@@ -890,7 +917,7 @@ handshakes have the same readers as `agent-profile`.
 | Bridge → client | Both | `live-state` | `state`, `detail?` | Calls read connecting, ready, reconnecting, error (nonterminal), failed or ended and display detail (including idle or max_seconds). Web meeting reads terminal detail. Socket forwards reconnecting (relay flush), ready (reset mic count), failed and ended (leave). Phone meeting ignores detail. |
 | Bridge → client | DC | `stt-down`, `stt-up` | — | Client-assist speech recognition is unavailable or has recovered. |
 | Bridge → client | DC | `listening` | — | Web resets playout and signals readiness. Phone treats this as ready too. |
-| Bridge → client | Both | `live-delegation` | `state`, `request?`, `detail?` | All clients use started, finished or failed for working status. Calls use failure detail. Meetings ignore detail. No client displays request from this frame. `answering` (calls only, since 2026-12-25): a hand-over's answer is about to be spoken; it never changes working status, and readers that predate it ignore it. Calls sound their cues from `started` and `answering` (§Hand-over cues). |
+| Bridge → client | Both | `live-delegation` | `state`, `request?`, `detail?` | All clients use started, finished or failed for working status. Calls use failure detail. Meetings ignore detail. No client displays request from this frame. `answering` (calls only, since 2026-12-25): a hand-over's answer is about to be spoken; it never changes working status, and readers that predate it ignore it. Clients that play their own cues (`callCues: output`) sound them from `started` and `answering`; a client that declares no `callCues` is not sent `answering` (§Call cues). |
 | Bridge → client | DC | `live-transcript` | `role`, `text`, `is_final`, `item_id`, `interrupted?`, `live_ask?` | Web speech store and phone call lines key user or assistant text by role and item, finalize and stop cut speech. Web meetings render assistant lines. Both attach live metadata. Phone meetings get text through history and SSE. |
 | Bridge → client | DC | `live-recording` | `state`, `capture_id?`, `detail?` | Call panels use on/off and detail. Phone also stores capture ID and infers on from it if state is absent. Web requires explicit on. |
 | Bridge → client | DC | `live-camera` | `state: dropped`, `dropped` | Both call UIs warn on state. Count is diagnostic only. |
@@ -992,8 +1019,15 @@ calls skip the gate.
 
 ### Greeting
 
-Every call (never a meeting) opens with one short spoken line, so that the
-warm-up above is spent on it rather than on the caller's first request. Right
+Off by default since 2027-01-01: a call opens with the ready tone (§Call
+cues) and the agent says nothing until spoken to; the server's warm-up then
+falls on the first seconds of the first real answer (the voice server
+needs nothing from Parley for that). `PARLEY_LIVE_GREETING=1` turns the
+spoken line back on, as described below.
+
+With the switch on, every call (never a meeting) opens with one short
+spoken line, so that the warm-up above is spent on it rather than on the
+caller's first request. Right
 after the first connection of a call is set up (the `session.updated` that
 confirms the settings), before any microphone audio is sent, the session sends
 an ordinary `sage.inject {query: "Greet the caller in exactly these words",
@@ -1025,11 +1059,15 @@ or in `BENCH_DEPS` (default `/tmp/parley-bench/deps`). Set `UV_CACHE_DIR`
 (default `$HOME/.cache/uv`) for offline Piper, `SAGE_BENCH_TTS_VOICE`
 (default `$HOME/voices/en_US-amy-medium.onnx`) for its voice model, and
 `BENCH_IR` (default `$HOME/bench/iphone-echo-path.npy`, empty to disable)
-for a measured impulse response. Calls open with the greeting, so on the
-call routes a line timed from a reply counts it as reply 1; set
-`BENCH_LINE_OFFSET_S` (default 0) to start the script that many seconds later
-(lines at fixed times, the scenario's inject and restart, and its length), so
-the caller speaks after the greeting. 4 is enough; 0 has the caller talk over it.
+for a measured impulse response. Calls no longer open with a spoken
+greeting, so replies count as scripted and `BENCH_LINE_OFFSET_S` (default 0)
+is not needed. With `PARLEY_LIVE_GREETING=1` the greeting is reply 1 on the
+call routes and a line timed from a reply counts it; then set
+`BENCH_LINE_OFFSET_S` to start the script that many seconds later (lines at
+fixed times, the scenario's inject and restart, and its length), so the
+caller speaks after the greeting. 4 is enough; 0 has the caller talk over it.
+The bench's call offer declares no `callCues`, so the bridge renders the
+ready and answer cues into the audio the simulated phone plays.
 
 The runner reads Deepgram and relay credentials from this checkout’s
 `.env` in process. It requests `gpt-5.6-luna` by default. It checks Sage

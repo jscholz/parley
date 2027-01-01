@@ -1,4 +1,4 @@
-// A live call's hand-over cues (docs/LIVE_VOICE.md §Cues), the web client's half:
+// A live call's hand-over cues (docs/LIVE_VOICE.md §Call cues), the web client's half:
 //
 //   C1  `live-delegation` started (the question has gone to the agent) → the
 //       hand-over cue, once

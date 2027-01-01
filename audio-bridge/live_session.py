@@ -10,6 +10,7 @@ import time
 from typing import Any, Deque, Dict, Optional, Set, Tuple
 
 import greeting
+import live_cues
 import voice_protocol as vp
 import live_protocol as proto
 from agent_turn import AgentReply
@@ -186,6 +187,7 @@ class VoiceSession:
         self._connections = 0
         self._replacement = False
         self._greeted = False           # the call's opening line went out (once per call)
+        self._ready_cued = False        # the call's ready tone went out (once per call)
         # What the server said it can do beyond the protocol (session.sage);
         # per connection, empty for any server that says nothing.
         self._caps = proto.ServerExtensions()
@@ -329,8 +331,8 @@ class VoiceSession:
             return
         if self._last_state is not None and not self.io.send_event(self._last_state):
             return
-        if self._ready:
-            self.io.send_event(vp.listening())
+        if self._ready and self.io.send_event(vp.listening()):
+            self._ready_cue()
         self.announce_recording()
         self._unannounced = False
 
@@ -999,8 +1001,11 @@ class VoiceSession:
                     self.link.fall_back(f"bad cleaned audio event ({type(exc).__name__})")
             return
         if kind == proto.S_SAGE_REPLY_DONE and event.get("reason") in ("interrupted", "cancelled", "canceled"):
-            logger.info("[live] sage.reply.done id=%s cause=%s evidence=%s",
-                        event.get("reply_id"), event.get("cause"), event.get("evidence"))
+            interrupter = self._interrupter(event)
+            logger.info("[live] sage.reply.done id=%s cause=%s interrupter=%s evidence=%s",
+                        event.get("reply_id"), event.get("cause"), interrupter, event.get("evidence"))
+            if interrupter and self.link:
+                self.link.watch_interrupter(interrupter, event.get("reply_id"), event.get("cause"))
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
             self.sinks.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
@@ -1122,8 +1127,12 @@ class VoiceSession:
         call, on the connection that first sets the call up: never in a
         meeting, never on a reconnect to the server or a resumed session,
         never from a server without sage.inject. An ordinary inject, so the
-        reply is a normal agent line and no hand-over or agent turn."""
-        if self._greeted or self.config.meeting or self._replacement or self._seed_lines:
+        reply is a normal agent line and no hand-over or agent turn.
+        Off unless the operator turned it on (PARLEY_LIVE_GREETING=1): by
+        default a call opens with the ready tone (live_cues.py) and the
+        server's warm-up falls on the first real answer."""
+        if (self._greeted or not self.config.greeting or self.config.meeting
+                or self._replacement or self._seed_lines):
             return
         self._greeted = True
         if not (self.sage2 and self._caps.has("inject")):
@@ -1132,6 +1141,15 @@ class VoiceSession:
         command = await self.command(proto.C_SAGE_INJECT, query=greeting.QUERY, content=line,
                                      expires_ms=GREETING_EXPIRES_MS)
         logger.info("[live] peer %s greeting %s: %r", self.context.peer_id, command, line)
+
+    def _interrupter(self, event: Dict[str, Any]) -> Optional[str]:
+        """The utterance that cut a reply: the one the server's units named
+        next to that reply while it played, unless that is just the
+        utterance the reply answers (then no new one was heard)."""
+        if event.get("reason") != "interrupted":
+            return None
+        uid = self.reply_utterances.get(event.get("reply_id"))
+        return uid if isinstance(uid, str) and uid and uid != event.get("utterance_id") else None
 
     def _mark_ready(self) -> None:
         if self._ready:
@@ -1142,6 +1160,43 @@ class VoiceSession:
         # The client's "your turn" cue, as in the other call modes.
         if not self.io.send_event(vp.listening()):
             self._unannounced = True
+        else:
+            self._ready_cue()
+
+    # -- call cues (live_cues.py, docs/LIVE_VOICE.md "Call cues") ----------
+
+    def _renders_cue(self, name: str) -> bool:
+        if self.config.meeting:
+            return False
+        mode = self.context.call_cues
+        if mode == live_cues.STREAM:
+            return True
+        if mode == live_cues.LEGACY:
+            return self.config.legacy_cues and name in (live_cues.READY, live_cues.ANSWER)
+        return False
+
+    def _sends_answering(self) -> bool:
+        """A legacy client sounds its own answer cue (a second player, outside
+        the call's echo cancelling) on ``answering``; the bridge renders that
+        cue for it instead, so it is not told."""
+        return not (self.context.call_cues == live_cues.LEGACY and self.config.legacy_cues)
+
+    def _cue(self, name: str, *, before_next: bool = False) -> None:
+        if not self._renders_cue(name):
+            return
+        pcm = live_cues.pcm(name, proto.SAMPLE_RATE, FRAME_BYTES)
+        if before_next:
+            pcm += live_cues.silence(live_cues.ANSWER_GAP_S, proto.SAMPLE_RATE, FRAME_BYTES)
+        sent = self.io.cue(pcm, before_next=before_next)
+        logger.info("[live] peer %s cue %s %s", self.context.peer_id, name, "in call audio" if sent else "not sent")
+
+    def _ready_cue(self) -> None:
+        """The ready tone: once per call, when the client is first told the
+        call is listening. Never on a reconnect or in a meeting."""
+        if self._ready_cued or self.config.meeting or self._replacement:
+            return
+        self._ready_cued = True
+        self._cue(live_cues.READY)
 
     def _on_error(self, event: Dict[str, Any]) -> None:
         err = proto.error_summary(event)
@@ -1430,6 +1485,7 @@ class VoiceSession:
             request[:120], "..." if len(request) > 120 else "",
         )
         self.io.send_event(vp.delegation("started", request=request))
+        self._cue(live_cues.HANDOVER)
         self.io.touch()
         started = time.monotonic()
         # The frames are chosen NOW (what the camera showed when asked) but
@@ -1567,7 +1623,12 @@ class VoiceSession:
             record["replies"].add(reply_id)
             if not record.get("announced"):
                 record["announced"] = True
-                self.io.send_event(vp.delegation("answering"))
+                if self._sends_answering():
+                    self.io.send_event(vp.delegation("answering"))
+                # Queued ahead of the answer's audio, so it cannot overlap its
+                # first words; skipped if some of that audio already went out.
+                if reply_id not in self._voiced:
+                    self._cue(live_cues.ANSWER, before_next=True)
 
     def _heard(self, event: Dict[str, Any]) -> None:
         """A reply finished. Completed and speaking a hand-over result

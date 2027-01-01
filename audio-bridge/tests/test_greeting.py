@@ -76,6 +76,22 @@ def greetings(server):
 @pytest.fixture(autouse=True)
 def fresh_greeter(monkeypatch):
     monkeypatch.setattr(greeting, "GREETER", greeting.Greeter(random.Random(0)))
+    # Off by default (a call opens with the ready tone, live_cues.py); these
+    # tests are about the operator switch PARLEY_LIVE_GREETING=1.
+    monkeypatch.setenv("PARLEY_LIVE_GREETING", "1")
+
+
+@pytest.mark.asyncio
+async def test_by_default_a_call_is_not_greeted(monkeypatch):
+    monkeypatch.delenv("PARLEY_LIVE_GREETING")
+    monkeypatch.setenv("PARLEY_LIVE_ASSISTS", "server")
+    server = server_for(TRACES[0])
+    server.trace[1]["session"]["sage"]["assists"] = "server"
+    async with live_call(server) as call:
+        await call.session.send_audio(bytes(4800))
+        await until(lambda: server.audio)
+        await asyncio.sleep(.1)
+        assert not server.sent("sage.inject")
 
 
 @pytest.mark.asyncio

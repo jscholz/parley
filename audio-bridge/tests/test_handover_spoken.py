@@ -323,9 +323,10 @@ def delegations(call):
 async def test_the_client_hears_answering_once_before_the_result_reply_audio(monkeypatch, assists):
     """The chime cue: ``answering`` when a unit admits the hand-over's result
     into a reply — after the agent finished, before that reply's audio, and
-    only once however many replies carry it."""
+    only once however many replies carry it. For a client that plays its
+    own cues (callCues: output, the web)."""
     server, proxy, seq = sage_server(monkeypatch, assists), FakeProxy(), Seq()
-    async with live_call(server, proxy) as call:
+    async with live_call(server, proxy, start={"callCues": "output"}) as call:
         await ask(server, proxy, seq)
         await answered(server, proxy)
         assert delegations(call) == ["started", "finished"]

@@ -205,7 +205,8 @@ async def test_mic_audio_reaches_the_server_at_24k():
 async def test_model_audio_is_played_unchanged_at_24k():
     server = FakeRealtimeServer()
     speech = tone(24000, 1.0, freq=330.0)
-    async with live_call(server) as call:
+    # A client that sounds its own cues: nothing is mixed into the call audio.
+    async with live_call(server, start={"callCues": "output"}) as call:
         await server.say("Hello there.", speech)
         await until(lambda: call.of("live-transcript") and call.of("live-transcript")[-1]["is_final"])
         frame = await call.track.recv()

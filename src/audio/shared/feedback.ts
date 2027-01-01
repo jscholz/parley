@@ -606,6 +606,7 @@ export function __resetFeedbackForTests(): void {
 
 // ── Call cues: hand-overs on a live call ────────────────────────────────
 //
+//   ready     a live call is ready to listen (once)       (the `listening` chime's notes)
 //   handover  the question has gone to the agent        (one soft low note)
 //   answer    the agent's answer is about to be spoken   (two quick rising notes)
 //
@@ -616,7 +617,7 @@ export function __resetFeedbackForTests(): void {
 // the microphone or the call's sender. Calls only — never a meeting, where
 // the room would hear them (src/audio/realtime/handoverCues.ts decides).
 
-export const CALL_CUES = ['handover', 'answer'] as const;
+export const CALL_CUES = ['ready', 'handover', 'answer'] as const;
 export type CallCue = typeof CALL_CUES[number];
 
 /** Peak level at the default feedback volume (0.85): about −24 dBFS, well
@@ -628,9 +629,12 @@ const CUE_ATTACK_S = 0.012;
 const CUE_RELEASE_S = 0.035;
 
 /** The notes of a cue: pitch, start and length in seconds. Sine, in the
- *  family of `listening` (440→523) — a soft low D4 alone for the hand-over,
- *  a rising fourth (B4→E5, an interval no other cue uses) for the answer. */
+ *  family of `listening` (440→523) — the ready tone IS `listening`'s two
+ *  notes, a soft low D4 alone for the hand-over, a rising fourth (B4→E5, an
+ *  interval no other cue uses) for the answer. The bridge renders the same
+ *  notes for clients that ask it to (audio-bridge/live_cues.py). */
 export function callCueNotes(name: CallCue): { hz: number; at: number; length: number }[] {
+  if (name === 'ready') return [{ hz: 440, at: 0, length: 0.07 }, { hz: 523, at: 0.08, length: 0.08 }];
   return name === 'handover'
     ? [{ hz: 294, at: 0, length: 0.15 }]
     : [{ hz: 494, at: 0, length: 0.09 }, { hz: 659, at: 0.09, length: 0.09 }];

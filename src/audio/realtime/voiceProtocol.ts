@@ -9,7 +9,7 @@ const admission = { ...profile, echoCancelled: 'bool?', recorder_ms: 'int?', mod
 const dictationStart = { chat_id: 'string', take_id: 'string', keyterms: 'strings', sample_rate: 'int', resume_from: 'int?', words: 'bool?' } as const;
 const shapes = {
   start: { ...admission, meeting: 'string', chat_id: 'string', capture_id: 'string', muted: 'bool', continuous_pcm: 'bool?', liveCallSave: 'string' },
-  offer: { ...admission, run_id: 'string?', variant: 'string?', meeting: 'string?', chat_id: 'string?', capture_id: 'string?', sdp: 'string', conv_name: 'nullable?', voice: 'string?', keyterms: 'strings?' },
+  offer: { ...admission, callCues: 'string?', run_id: 'string?', variant: 'string?', meeting: 'string?', chat_id: 'string?', capture_id: 'string?', sdp: 'string', conv_name: 'nullable?', voice: 'string?', keyterms: 'strings?' },
   answer: { sdp: 'string', peer_id: 'string', mode: 'string?' },
   ready: { speak_control: 'bool?' }, error: { code: 'string?' },
   'live-state': { state: 'string', detail: 'string?' }, listening: {}, 'stt-down': {}, 'stt-up': {},
@@ -171,7 +171,9 @@ export function callOffer(local: Local, options: {
     ...(mode === 'live' ? { liveCallSave, ...profile } : {}),
     conv_name: sessionId || null, keyterms,
     ...(voice && { voice }), ...(chatId && { chat_id: chatId }),
-    ...(mode === 'live' && { echoCancelled }),
+    // This page sounds a live call's cues itself, on the call's own output
+    // (liveVoice.ts): the bridge renders none into the call audio.
+    ...(mode === 'live' && { echoCancelled, callCues: 'output' }),
   } satisfies VoiceEvent;
 }
 

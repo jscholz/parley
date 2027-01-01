@@ -288,7 +288,8 @@ async def main(name, route="socket"):
     from dotenv import dotenv_values
     root = Path("/tmp/parley-bench")
     offset = float(os.getenv("BENCH_LINE_OFFSET_S") or 0)
-    case = prepare(load(name), route, os.getenv("BENCH_IR"), offset)
+    greeting = (os.getenv("PARLEY_LIVE_GREETING") or "0").lower() in ("1", "true", "yes", "on")
+    case = prepare(load(name), route, os.getenv("BENCH_IR"), offset, greeting)
     logging.disable(logging.CRITICAL)
     env = dotenv_values(os.path.join(os.path.dirname(__file__), "../../.env"))
     for key in ("PARLEY_PLATFORM_URL", "PARLEY_PLATFORM_TOKEN", "DEEPGRAM_API_KEY"):

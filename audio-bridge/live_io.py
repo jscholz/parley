@@ -58,6 +58,7 @@ class VoiceIO(Protocol):
     def tap(self, speaker: Callable | None) -> None: ...
     def progress(self, callback: Callable, wants_playback: bool) -> None: ...
     def hold(self, held: bool) -> None: ...  # send no reply audio while held
+    def cue(self, pcm: bytes, *, before_next: bool = False) -> bool: ...  # a call cue in the reply track
     async def close(self) -> None: ...
 
 
@@ -125,6 +126,25 @@ class RtcIO:
 
     def play(self, pcm, *, item, response=None, continuation=False):
         self.track.feed(pcm, item=item)
+
+    def cue(self, pcm, *, before_next=False):
+        """A call cue (live_cues.py) in the same track as the voice, so the
+        phone's echo canceller has it as far-end audio. ``before_next``:
+        queued as plain frames ahead of whatever audio is fed next (no
+        item: it is not reply audio, so no playout marker counts it);
+        otherwise mixed over what is going out now. True when sent."""
+        if self.track is None:
+            return False
+        if before_next:
+            size = self.track.frame_bytes
+            for i in range(0, len(pcm), size):
+                self.track.feed(pcm[i:i + size])
+            return True
+        overlay = getattr(self.track, "overlay", None)
+        if overlay is None:
+            return False
+        overlay(pcm)
+        return True
 
     def cut(self, *, response=None, item=None):
         self.track.halt()
@@ -228,6 +248,9 @@ class MeetingSocketIO:
 
     def hold(self, held):
         self.held = held
+
+    def cue(self, pcm, *, before_next=False):
+        return False  # never in a meeting: the room would hear it
 
     async def close(self):
         await self.ws.close()

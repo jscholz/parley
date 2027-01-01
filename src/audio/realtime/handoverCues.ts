@@ -1,6 +1,6 @@
 /**
  * @fileoverview When a live call sounds its hand-over cues
- * (audio/shared/feedback.ts CALL_CUES, docs/LIVE_VOICE.md §Cues). Pure: the
+ * (audio/shared/feedback.ts CALL_CUES, docs/LIVE_VOICE.md §Call cues). Pure: the
  * call's event handler (liveVoice.ts) feeds it the bridge's events and plays
  * what it returns; the unit test pins the rule.
  *
@@ -15,6 +15,12 @@
  *              the call can tell reliably, so this is a consistent "answer
  *              arriving" cue. At most one per hand-over asked.
  *
+ *   ready    — the call's first `listening` (the bridge's "the call is
+ *              listening"): once per call, never again on a reconnect. It
+ *              replaces the spoken greeting the bridge used to open calls
+ *              with, and in live calls it replaces the `listening` WAV
+ *              chime (a separate element, outside the call's output).
+ *
  * Never in a meeting (the room would hear it).
  */
 
@@ -25,10 +31,17 @@ import { voiceType } from './voiceProtocol.ts';
  *  answer cues played. `open`: hand-overs started and not yet ended
  *  (finished, failed or cancelled) — the call is "asking" while any is out:
  *  a steer restart's new hand-over starts before the old one's `cancelled`. */
-export interface HandoverCueState { asked: number; answered: number; open: number }
+export interface HandoverCueState { asked: number; answered: number; open: number; ready?: boolean }
 
 export function newHandoverCueState(): HandoverCueState {
-  return { asked: 0, answered: 0, open: 0 };
+  return { asked: 0, answered: 0, open: 0, ready: false };
+}
+
+/** The ready tone: the first `listening` of a call, once. */
+export function readyCue(ev: { type: string }, state: HandoverCueState, meeting: boolean): CallCue | null {
+  if (ev.type !== voiceType.listening || meeting || state.ready) return null;
+  state.ready = true;
+  return 'ready';
 }
 
 export function delegationsOpen(state: HandoverCueState): number {

@@ -2600,7 +2600,11 @@ async function boot() {
       // moment he is waiting for, not connectionstate=connected. One
       // breakdown line per open; no-op on later rounds' listening.
       webrtcConnection.logOpenTiming('first-listening');
-      try { playFeedback('listening'); } catch { /* ignore */ }
+      // A live call sounds its ready tone on the call's own output instead
+      // (liveVoice.ts, once per call): this chime is a separate element.
+      if (webrtcConnection.currentMode() !== 'live') {
+        try { playFeedback('listening'); } catch { /* ignore */ }
+      }
       // Authoritative "TTS audio done" signal — flips the realtime
       // BargeWindow's playback gate off. Without this the gate was
       // tied to suppress.isSuppressing() (a SHORT transcript-grace

@@ -15,6 +15,7 @@ test('live call preserves routing, retention, profile, voice and mic settings', 
     sdp: 'mock', type: 'offer', mode: 'live', liveCallSave: 'full',
     agentLabel: '', agentAliases: [], agentAbout: '', meetingAgentSpeak: 'addressed',
     conv_name: 'session', keyterms: ['term'], voice: 'voice', chat_id: 'chat', echoCancelled: true,
+    callCues: 'output',
   });
 });
 
