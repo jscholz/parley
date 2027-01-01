@@ -20,9 +20,9 @@ export const STATUS = 'implemented';
 export const BACKEND = 'mocked';
 
 const CHAT_ID = 'parley:mock-hit-ts';
-// Yesterday — guaranteed same calendar year as the browser clock, so the
-// expected format has no year component.
-const HIT_TS = Math.floor(Date.now() / 1000) - 86_400;
+// The hit times are taken from the PAGE's clock (below), so the expectation
+// never depends on the day the suite runs: "yesterday" used to be last year
+// on 1 January, when the product rightly appends the year.
 
 export function MOCK_SETUP(mock) {
   const t0 = Date.now() / 1000 - 500;
@@ -40,6 +40,15 @@ export function MOCK_SETUP(mock) {
 
 export default async function run({ page, log }) {
   await waitForReady(page);
+  // Local midnight today: always this calendar year and never in the future.
+  // Noon on 1 January last year: always a previous year.
+  const { HIT_TS, OLD_TS } = await page.evaluate(() => {
+    const now = new Date();
+    return {
+      HIT_TS: Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() / 1000),
+      OLD_TS: Math.floor(new Date(now.getFullYear() - 1, 0, 1, 12).getTime() / 1000),
+    };
+  });
 
   // Server search returns two hits: one with a real timestamp, one without.
   // Registered after the harness routes so this one wins for /search.
@@ -53,6 +62,11 @@ export default async function run({ page, log }) {
           {
             session_id: CHAT_ID, message_id: 'hit-with-ts', role: 'user',
             snippet: 'needle in the evening', timestamp: HIT_TS,
+            session_title: 'Timestamp Probe', session_source: 'parley',
+          },
+          {
+            session_id: CHAT_ID, message_id: 'hit-last-year', role: 'user',
+            snippet: 'needle from last year', timestamp: OLD_TS,
             session_title: 'Timestamp Probe', session_source: 'parley',
           },
           {
@@ -92,6 +106,17 @@ export default async function run({ page, log }) {
     metaWith.includes('Timestamp Probe') && metaWith.includes('user'),
     `meta must keep the existing title/role parts, got "${metaWith}"`,
   );
+
+  // A hit from a previous year carries its year.
+  const expectedOld = await page.evaluate((ts) => {
+    const d = new Date(ts * 1000);
+    const date = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return `${date}, ${time}`;
+  }, OLD_TS);
+  const metaOld = await page.textContent('.cmdk-row[data-kind="message"][data-id="hit-last-year"] .cmdk-row-meta');
+  log(`hit meta (last year): "${metaOld}" — expecting suffix "${expectedOld}"`);
+  assert(metaOld && metaOld.includes(expectedOld), `a last-year hit must include its year "${expectedOld}", got "${metaOld}"`);
 
   const metaWithout = await page.textContent('.cmdk-row[data-kind="message"][data-id="hit-no-ts"] .cmdk-row-meta');
   log(`hit meta (no ts): "${metaWithout}"`);

@@ -278,3 +278,50 @@ async def test_the_session_names_the_interrupting_utterance(monkeypatch, caplog)
             await until(lambda: watched)
     assert watched == [("u9", "r5", "barge_in")]
     assert any("interrupter=u9" in r.getMessage() for r in caplog.records)
+
+
+# ── an idle track: nothing playing before the call's first audio ──────
+
+@pytest.mark.asyncio
+async def test_the_ready_tone_goes_out_as_real_frames_on_an_idle_track(monkeypatch):
+    """Nothing is queued when the call becomes ready; the tone is not deferred
+    to later audio: the track's very next frames carry it (an idle track
+    sends silence frames all along, so the client's playout is running)."""
+    server = sage_server(monkeypatch)
+    async with live_call(server) as call:
+        await until(lambda: call.of("listening"))
+        assert call.track.queued_frames() == 0
+        tone = live_cues.pcm(live_cues.READY, RATE, FRAME_BYTES)
+        out = b"".join([(await call.track.recv()).to_ndarray().tobytes() for _ in range(len(tone) // FRAME_BYTES)])
+        assert out == tone
+        assert not any((await call.track.recv()).to_ndarray().tobytes())   # then silence frames
+
+
+@pytest.mark.asyncio
+async def test_the_first_answer_leaves_within_its_cue_of_the_first_audio_on_an_idle_track(monkeypatch):
+    """A call whose first reply is the hand-over's answer: from the server's
+    first audio (with the unit admitting the result) to the answer's first
+    frame on the wire is the answer cue and its gap (240 ms), nothing more."""
+    server, proxy, seq = sage_server(monkeypatch), FakeProxy(), Seq()
+    async with live_call(server, proxy) as call:
+        await until(lambda: call.of("listening"))
+        call.track._overlay.clear()  # noqa: SLF001 — the ready tone went out long ago
+        items = []
+        call.track.on_live_frame = lambda item, _pcm: items.append(item)
+        await ask(server, proxy, seq)
+        await answered(server, proxy)
+        assert call.track.queued_frames() == 0           # idle: nothing has played on this call
+        await server.send("sage.unit", seq=seq(), input_seq=1, n=1, reply_id="r2", utterance_id="u",
+                          action="speak", text="Dentist", admitted=[dict(kind="result", id="c")])
+        await server.reply_audio(bytes(9600), response_id="resp_r2", item_id="r2")
+        await until(lambda: call.track.queued_frames() > 12)
+        start = asyncio.get_running_loop().time()
+        frames = 0
+        while not items:
+            await call.track.recv()
+            frames += 1
+        elapsed = asyncio.get_running_loop().time() - start
+    cue = (len(live_cues.pcm(live_cues.ANSWER, RATE, FRAME_BYTES))
+           + len(live_cues.silence(live_cues.ANSWER_GAP_S, RATE, FRAME_BYTES))) // FRAME_BYTES
+    assert frames == cue + 1                              # the answer's first frame follows the cue directly
+    assert elapsed < cue * 0.02 + 0.1, elapsed            # paced in real time: 240 ms plus a small bound
