@@ -12,7 +12,7 @@ import live_assist  # noqa: E402
 from live_text import split_verifier_footer  # noqa: E402
 
 PROSE = "The new evidence note is saved, but this runtime blocked updates to the older monitoring file."
-PATH = "/home/jscholz/code/hermes-agent-private/workspace/documents/flat-repairs-monitor-state.json"
+PATH = "/srv/agent/workspace/documents/flat-repairs-monitor-state.json"
 HEADER = ("⚠️ File-mutation verifier: {n} file edit(s) FAILED this turn despite any wording above that may "
           "suggest otherwise. Run `git status` or `read_file` to confirm what actually landed.")
 ENTRY = "  • `{path}` — [patch] Write denied: '{path}' is outside HERMES_WRITE_SAFE_ROOT (/opt/data). …"

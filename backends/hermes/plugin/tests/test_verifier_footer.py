@@ -26,7 +26,7 @@ from test_user_message_broadcast import _load_plugin, _make_adapter, _make_curre
 
 CHAT = "c0a01ab1-5157-4e11-8e1e-000000000002"
 PROSE = "The new evidence note is saved, but this runtime blocked updates to the older monitoring file."
-PATH = "/home/jscholz/code/hermes-agent-private/workspace/documents/flat-repairs-monitor-state.json"
+PATH = "/srv/agent/workspace/documents/flat-repairs-monitor-state.json"
 # hermes 1.0.7 (locales/en.yaml explainer.file_mutation.*), one failed file.
 HEADER = ("⚠️ File-mutation verifier: {n} file edit(s) FAILED this turn despite any wording above that may "
           "suggest otherwise. Run `git status` or `read_file` to confirm what actually landed.")
