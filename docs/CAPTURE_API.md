@@ -436,6 +436,21 @@ was whatever arrived.
   the gaps, the journal's turning points and WHOLE / INCOMPLETE (exit 0/1);
   `--last N` one line per recording; `--digest` feeds the daily health
   digest's `recordings` check.
+- **Writing off a known loss.** `node scripts/capture-verify.mjs
+  --acknowledge <id> "<reason>"` writes `loss-ack.json` beside the manifest
+  (manifest and journal untouched). `--digest` then reports that recording
+  as acknowledged and exits 0; the single-capture verdict stays INCOMPLETE
+  and shows the acknowledgement. It covers the loss as measured then: more
+  missing audio later is reported again. Delete the file to take it back.
+- **Getting the microphone back (2026-12-31).** The policy is
+  `mobile/ios/ParleyNative/Core/MicReacquire.swift`, replayed against that
+  day's journal in `MicReacquireTests` (`swift test`): an attempt is always
+  scheduled while interrupted (0.5, 1, 2, then every 3 s), pulled in by
+  "interruption ended", the app coming to the front and route changes;
+  every attempt is a journal line; a session that keeps activating with no
+  input is rebuilt. iOS limits it cannot change: nobody else records during
+  an answered call, and a backgrounded app that is not recording is
+  suspended after about 30 s — the notification then says "open Parley".
 
 ### Acceptance test for any change to the native recorder
 
