@@ -57,6 +57,7 @@ import { fetchWithTimeout } from './util/fetchWithTimeout.ts';
 import * as reachability from './net/reachability.ts';
 import { isDevMode } from './util/devMode.ts';
 import { SUBSCRIBED_ENVELOPE_TYPES } from './envelopeTypes.ts';
+import { onBootId, reopenDelayMs } from './streamChannelPolicy.ts';
 import { noteCaptureArtifact, noteDocShown, noteLiveRows } from './transcript/artifactLive.ts';
 
 let subs: any = null;
@@ -113,6 +114,19 @@ let lifecycleHandlersBound = false;
  *  server treat us as a fresh subscriber and replay the entire ring,
  *  which paints duplicate bubbles for every visibility flip. */
 let lastEventId: number | null = null;
+/** Identity of the server process whose ids `lastEventId` belongs to
+ *  (the stream's `hello` frame). Ids are process-local: when this changes
+ *  the cursor is from another life and is dropped. */
+let streamBootId: string | null = null;
+/** The channel errored since it last opened. A reopen after an
+ *  interruption owes a transcript reconcile (an envelope — reply_final,
+ *  turn_end — may have been produced while we were gone and the ring
+ *  cannot be trusted to hold it); a deliberate close+reopen with no error
+ *  in between (lifecycle flip) does not. */
+let channelInterrupted = false;
+/** Reopen-after-hard-close state (see scheduleStreamReopen). */
+let reopenTimer: ReturnType<typeof setTimeout> | null = null;
+let reopenAttempts = 0;
 /** Debounce token for reconcileActiveChat — coalesces the burst of
  *  forceReconnect calls a typical foreground transition produces
  *  (visibility, then online, then pageshow within the same tick). */
@@ -398,6 +412,7 @@ function stopHealthPoll(): void {
  *  forceReconnect because mobile-Safari background-kill silently
  *  breaks the source without firing onerror. */
 function startStreamChannel(): void {
+  if (reopenTimer) { clearTimeout(reopenTimer); reopenTimer = null; }
   if (streamES) {
     log('proxy-client: stream channel already open, replacing');
     try { streamES.close(); } catch {}
@@ -473,6 +488,14 @@ function startStreamChannel(): void {
   // full resume) when we were already connected.
   streamES.onopen = () => {
     log('proxy-client: stream channel open');
+    reopenAttempts = 0;
+    if (channelInterrupted) {
+      // Reopened after an error: whatever happened while we were away
+      // (including a whole server restart) is owed to the open chat.
+      channelInterrupted = false;
+      reconcileOwed = true;
+      scheduleReconcile(0);
+    }
     // Live-only state (background work) is not replayed: the drawer's list
     // refresh carries it — ask for one on every (re)open.
     try { window.dispatchEvent(new CustomEvent('parley:stream-open')); } catch { /* no window */ }
@@ -481,7 +504,27 @@ function startStreamChannel(): void {
       subs?.onStatus?.(true);
     }
   };
+  // The server's identity frame (no `id:`): a different boot id means the
+  // process restarted, so our cursor's ids belong to another life and the
+  // new ring cannot replay what we missed — drop the cursor, reconcile.
+  streamES.addEventListener('hello', (ev: MessageEvent) => {
+    let boot: string | null = null;
+    try { boot = JSON.parse(ev.data)?.boot_id ?? null; } catch { /* malformed: ignore */ }
+    const d = onBootId(streamBootId, typeof boot === 'string' ? boot : null);
+    streamBootId = d.bootId;
+    if (d.dropCursor) {
+      diag('proxy-client: server restarted (boot id changed) → cursor dropped, reconcile owed');
+      lastEventId = null;
+    }
+    if (d.reconcile) {
+      reconcileOwed = true;
+      scheduleReconcile(0);
+    }
+  });
+  const thisES = streamES;
   streamES.onerror = (e) => {
+    if (streamES !== thisES) return;   // a replaced channel's late error
+    channelInterrupted = true;
     // EventSource auto-reconnects on transient errors (DNS hiccup,
     // brief WiFi gap) using the server's `retry: 5000` hint, so we
     // intentionally do NOT call forceReconnect here — calling close()
@@ -491,15 +534,36 @@ function startStreamChannel(): void {
     // doesn't fire at all. Only a HARD close (readyState CLOSED, not the
     // CONNECTING retry state) flips status to disconnected, so a WiFi
     // hiccup doesn't flap the pill while native retry is in flight.
-    if (streamES?.readyState === EventSource.CLOSED && connected) {
-      connected = false;
-      subs?.onStatus?.(false);
+    if (streamES?.readyState === EventSource.CLOSED) {
+      // An ANSWERED non-200 (502/503 from whatever fronts the server while
+      // it restarts) fails the EventSource for good — the browser will not
+      // retry it. The reopen is ours to schedule.
+      if (connected) {
+        connected = false;
+        subs?.onStatus?.(false);
+      }
+      scheduleStreamReopen();
     }
     diag(`proxy-client: stream errored (readyState=${streamES?.readyState}): ${(e as any)?.message || ''}`);
   };
 }
 
+/** Reopen a hard-closed channel on the bounded-forever backoff ladder
+ *  (streamChannelPolicy.ts). Cursor handling and the post-open reconcile
+ *  are the same as for any other reopen: onopen / hello do that. */
+function scheduleStreamReopen(): void {
+  if (reopenTimer) return;
+  reopenAttempts++;
+  const delay = reopenDelayMs(reopenAttempts);
+  diag(`proxy-client: stream channel closed — reopen attempt ${reopenAttempts} in ${delay}ms`);
+  reopenTimer = setTimeout(() => {
+    reopenTimer = null;
+    startStreamChannel();
+  }, delay);
+}
+
 function stopStreamChannel(): void {
+  if (reopenTimer) { clearTimeout(reopenTimer); reopenTimer = null; }
   if (streamES) {
     try { streamES.close(); } catch {}
     streamES = null;

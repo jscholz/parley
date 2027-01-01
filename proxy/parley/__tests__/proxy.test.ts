@@ -422,10 +422,13 @@ test('SSE — chat_id filter blocks cross-chat envelopes', async () => {
           buf = buf.slice(sep + 2);
           sep = buf.indexOf('\n\n');
           let data = '';
+          let event = '';
           for (const line of frame.split('\n')) {
             if (line.startsWith('data:')) data += line.slice(5).trim();
+            else if (line.startsWith('event:')) event = line.slice(6).trim();
           }
           if (!data) continue;
+          if (event === 'hello') continue;   // control frame (boot id), not an envelope
           try { bag.push(JSON.parse(data)); } catch {}
         }
       }

@@ -188,6 +188,22 @@ export async function installMockBackend(page) {
   // Replay ring — so a freshly-connecting PWA tab (or a Last-Event-Id
   // resume after a temporary disconnect) sees recent envelopes.
   const recent = [];
+  // Highest id CAP-evicted from the ring (proxy parity: stream.ts evictedThroughId).
+  let evictedThroughId = 0;
+  // Stream REFUSED (connection refused / reset, no HTTP answer): the
+  // EventSource stays in its native CONNECTING retry loop — the shape of
+  // a process that is down, as opposed to streamOnlyOutage's answered 503.
+  let streamRefused = false;
+  // Process identity advertised on every subscribe (proxy parity: stream.ts
+  // `hello` frame); restartStreamServer() mints a new one.
+  let bootSeq = 1;
+  // Message ids come from the envelope counter; a restart that resets the
+  // counter must not re-mint ids of messages that already exist (real
+  // message ids are unique across restarts), so ids after a reset carry
+  // the boot sequence. Empty until the first reset: existing smokes'
+  // ids are unchanged.
+  let idsWereReset = false;
+  const idEpochTag = () => (idsWereReset ? `-b${bootSeq}` : '');
 
   const broadcast = (env) => {
     // Keep the mock's notion of "a turn is running" consistent with what
@@ -214,7 +230,7 @@ export async function installMockBackend(page) {
     // As the proxy: live-only types (background) never take a ring slot.
     if (!(env && env.type === 'background')) {
       recent.push({ id, env });
-      if (recent.length > 128) recent.shift();
+      if (recent.length > 128) { const d = recent.shift(); if (d) evictedThroughId = d.id; }
     }
     const frame = `id: ${id}\nevent: ${env.type}\ndata: ${JSON.stringify(env)}\n\n`;
     for (const sub of streamSubs) {
@@ -251,6 +267,12 @@ export async function installMockBackend(page) {
     // Tiny retry hint so a connection drop reconnects fast (the real
     // proxy uses 5000ms; tests want sub-second).
     res.write('retry: 200\n\n');
+    res.write(`event: hello\ndata: ${JSON.stringify({ boot_id: `mock-boot-${bootSeq}` })}\n\n`);
+    // Proxy parity (stream.ts, #204): a cursor older than the ring or from
+    // a previous server life (beyond our counter) cannot be replayed.
+    if (cursor >= 0 && (cursor < evictedThroughId || cursor > envelopeId)) {
+      res.write(`event: replay_gap\ndata: ${JSON.stringify({ cursor, oldest: evictedThroughId + 1, last: envelopeId })}\n\n`);
+    }
     // Replay anything since the cursor.
     for (const entry of recent) {
       if (entry.id <= cursor) continue;
@@ -1403,12 +1425,12 @@ export async function installMockBackend(page) {
       // dispatch so cross-device clients render the bubble. Echo back
       // the PWA-supplied user_message_id (if any) so the originating
       // device's renderedMessages.upsert collapses idempotently.
-      const userMsgId = incomingUserMsgId || `umsg_mock_${envelopeId + 1}`;
+      const userMsgId = incomingUserMsgId || `umsg_mock_${envelopeId + 1}${idEpochTag()}`;
       // A smoke can script the agent's reply to a message (e.g. hermes'
       // /branch answer with its /?chat= link): setReplier((text, chatId) => string | null).
       const scripted = replier ? replier(text, chatId) : null;
       const replyText = typeof scripted === 'string' ? scripted : `[mock] echo: ${text}`;
-      const messageId = `mock-msg-${envelopeId + 1}`;
+      const messageId = `mock-msg-${envelopeId + 1}${idEpochTag()}`;
       // Persist the user+assistant rows with their SSE-shape ids so a
       // later history-fetch returns parley_id matching what the live
       // user_message / reply_final envelopes carried. Without this, the
@@ -1492,6 +1514,7 @@ export async function installMockBackend(page) {
   // EventSource-reconnect hop required.
   await page.route(/\/api\/parley\/stream(?:\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
+    if (streamRefused) return route.abort('connectionrefused');
     if (streamOutage || streamOnlyOutage) {
       // Non-200 makes the EventSource fail HARD (readyState CLOSED, no
       // native retry) — that's what flips proxyClient's connected=false.
@@ -2335,7 +2358,7 @@ export async function installMockBackend(page) {
      *  streaming (deltas carry cumulativeText, edit:true upstream).
      *  Returns a promise that resolves after reply_final. */
     async streamReply(chatId, fullText, { chunks = 8, intervalMs = 150, messageId } = {}) {
-      const id = messageId || `mock-msg-${envelopeId + 1}`;
+      const id = messageId || `mock-msg-${envelopeId + 1}${idEpochTag()}`;
       const step = Math.ceil(fullText.length / chunks);
       for (let i = 1; i <= chunks; i++) {
         broadcast({
@@ -2356,7 +2379,7 @@ export async function installMockBackend(page) {
       return id;
     },
     pushReply(chatId, text, messageId) {
-      const id = messageId || `mock-msg-${envelopeId + 1}`;
+      const id = messageId || `mock-msg-${envelopeId + 1}${idEpochTag()}`;
       broadcast({ type: 'reply_delta', chat_id: chatId, text, message_id: id });
       broadcast({ type: 'reply_final', chat_id: chatId, message_id: id });
       // Persist to chat.messages so the next /messages fetch includes
@@ -2525,6 +2548,27 @@ export async function installMockBackend(page) {
         streamSubs.clear();
         for (const sock of openSockets) { try { sock.destroy(); } catch {} }
       }
+    },
+    /** Stream endpoint REFUSES connections (process down, no HTTP answer):
+     *  live subscribers are cut and the EventSource keeps retrying natively. */
+    setStreamRefused(on) {
+      streamRefused = !!on;
+      if (streamRefused) {
+        for (const sub of streamSubs) { try { sub.end(); } catch {} }
+        streamSubs.clear();
+        for (const sock of openSockets) { try { sock.destroy(); } catch {} }
+      }
+    },
+    /** A NEW server process behind the stream: empty replay ring and the id
+     *  counter restarts at 0 (proxy ids are process-local, stream.ts `lastId`).
+     *  Pass keepIds:true to model a restart that preserves them. Live
+     *  subscribers are cut, as a process exit would. */
+    restartStreamServer({ keepIds = false } = {}) {
+      for (const sub of streamSubs) { try { sub.end(); } catch {} }
+      streamSubs.clear();
+      for (const sock of openSockets) { try { sock.destroy(); } catch {} }
+      bootSeq++;
+      if (!keepIds) { recent.length = 0; envelopeId = 0; evictedThroughId = 0; idsWereReset = true; }
     },
     setCaptureOutage(on) { captureOutage = !!on; },
     /** No network at all for the capture API (requests abort). */
