@@ -33,6 +33,8 @@ struct ChatScreen: View {
     /// The transcript is following the newest rows; false once the user scrolls up to read.
     @State private var following = true
     @State private var returnToBottom = false
+    /// The jump-to-latest button: shown when scrolled well up from the newest rows, with replies missed meanwhile.
+    @State private var jump = TranscriptScroll.Jump()
     /// A passage to quote into the reply: written into the text at the caret as "> " lines (inline, 2026-12-15).
     @State private var quoteInsertion: String?
 
@@ -115,7 +117,7 @@ struct ChatScreen: View {
                 // shrinks it, and the composer's height is handed over as a bottom inset.
                 TranscriptList(items: shownItems, hasMore: store.hasMore, bottomInset: composerHeight, actions: actions, jumpTo: $jumpTo,
                                hasNewer: store.hasNewer, onReachBottom: { Task { await store.loadNewer(api: api) } },
-                               following: $following, returnToBottom: $returnToBottom) {
+                               following: $following, returnToBottom: $returnToBottom, jump: $jump) {
                     Task { await store.loadOlder(api: api) }
                 }
                 .ignoresSafeArea(.container, edges: .bottom)
@@ -128,6 +130,13 @@ struct ChatScreen: View {
                     .floatingGlass(cornerRadius: 20)
                     .tint(Theme.Colors.text)
                     .padding(.bottom, composerHeight + Theme.Space.sm)
+                }
+                if !store.hasNewer, jump.shown, !audio.call.isActive, !(showPresence && MeetingRecorder.shared.isRecording) {
+                    // Scrolled well up (as the web app's round chevron button): one tap back to the newest rows. Not
+                    // during a call or with the meeting's presence showing: those have their own controls here.
+                    JumpToLatestButton(unseen: jump.unseen) { returnToBottom = true }
+                        .padding(.bottom, composerHeight + Theme.Space.md)
+                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
                 if store.hasNewer {
                     // Reading further back (from a search hit or a pin): one tap returns to the newest message.
@@ -157,6 +166,7 @@ struct ChatScreen: View {
                     .padding(.bottom, composerHeight)
             }
         }
+        .animation(.easeOut(duration: 0.15), value: jump.shown)
         .tint(Theme.Colors.accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1438,6 +1448,43 @@ private extension View {
             self.background(.regularMaterial, in: shape)
                 .overlay(shape.strokeBorder(Theme.Colors.separator))
         }
+    }
+}
+
+/// The round down-chevron button over the bottom of a transcript scrolled up from its newest rows, as on the web
+/// (`.scroll-to-bottom`): 36 pt, the surface colour with a hairline border and a soft shadow, a badge with the
+/// number of replies that came in meanwhile.
+struct JumpToLatestButton: View {
+    let unseen: Int
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .body) private var size: CGFloat = 36
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.down")
+                .font(.system(size: size * 0.42, weight: .semibold))
+                .foregroundStyle(Theme.Colors.textSecondary)
+                .frame(width: size, height: size)
+                .background(Theme.Colors.surface, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.Colors.separator))
+                .shadow(color: Theme.Colors.shadow, radius: 7, y: 4)
+                .overlay(alignment: .topTrailing) {
+                    if unseen > 0 {
+                        Text("\(min(unseen, 99))")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Theme.Colors.onAccent)
+                            .padding(.horizontal, 4)
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Theme.Colors.accent, in: Capsule())
+                            .offset(x: 4, y: -4)
+                    }
+                }
+                .frame(width: max(44, size), height: max(44, size))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Scroll to latest")
+        .accessibilityValue(unseen > 0 ? "\(unseen) new" : "")
     }
 }
 

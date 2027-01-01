@@ -80,7 +80,7 @@ struct SelectableAttributedText: UIViewRepresentable {
 
     /// The non-editable, selectable, borderless text view every message text (and table cell) is drawn by.
     static func textView() -> UITextView {
-        let view = UITextView(usingTextLayoutManager: true)
+        let view = MessageTextView(usingTextLayoutManager: true)
         view.isEditable = false
         view.isSelectable = true
         view.isScrollEnabled = false
@@ -129,6 +129,36 @@ struct SelectableAttributedText: UIViewRepresentable {
             guard case .link(let url) = textItem.content else { return defaultAction }
             return UIAction { [weak self] _ in self?.openURL(url) }
         }
+    }
+}
+
+/// A message's text view. A long-press that starts a selection makes it first responder, which takes the keyboard
+/// away from the composer and grows the transcript; it tells the transcript list it sits in, which keeps the text
+/// still under the finger until the finger lifts (2026-12-31: the follow latch scrolled the list down by the
+/// keyboard's height mid-press, and the selection landed on earlier text).
+final class MessageTextView: UITextView {
+    private var list: ResizeAwareCollectionView? {
+        var view = superview
+        while let v = view {
+            if let list = v as? ResizeAwareCollectionView { return list }
+            view = v.superview
+        }
+        return nil
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        // Before the composer resigns (inside super), so the list is already holding when the keyboard goes.
+        let holder = list
+        holder?.selectionStarted(self)
+        let became = super.becomeFirstResponder()
+        if !became { holder?.selectionEnded(self) }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { list?.selectionEnded(self) }
+        return resigned
     }
 }
 
