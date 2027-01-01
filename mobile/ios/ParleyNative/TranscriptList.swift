@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// The transcript's scrolling list. UIKit rather than a SwiftUI lazy stack because a chat needs three things a lazy
 /// stack only approximates: open exactly at the bottom, keep the reader's place when an older page arrives above,
@@ -36,6 +37,7 @@ struct TranscriptList: UIViewRepresentable {
         context.coordinator.actions = actions
         context.coordinator.attach(view)
         view.onResize = { [weak coordinator = context.coordinator] in coordinator?.visibleAreaChanged() }
+        view.onSettle = { [weak coordinator = context.coordinator] in coordinator?.settleAfterHold() }
         return view
     }
 
@@ -83,12 +85,15 @@ struct TranscriptList: UIViewRepresentable {
 
         func attach(_ view: UICollectionView) {
             self.view = view
+            observingBackground = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak view] _ in
+                MainActor.assumeIsolated { (view as? ResizeAwareCollectionView)?.endHold() }
+            }
             // Rows are measured as they appear and can grow afterwards (a streaming reply, a picture arriving):
             // whenever the content's height changes while the reader is on the newest row, stay there.
             sizeObservation = view.observe(\.contentSize, options: [.old, .new]) { [weak self] view, change in
                 guard change.oldValue?.height != change.newValue?.height else { return }
                 MainActor.assumeIsolated {
-                    guard let self, self.pinned, !view.isDragging, !view.isDecelerating else { return }
+                    guard let self, self.pinned, !view.isDragging, !view.isDecelerating, !self.holdingStill else { return }
                     self.scrollToBottom(view)
                 }
             }
@@ -131,11 +136,11 @@ struct TranscriptList: UIViewRepresentable {
                 view.scrollToItem(at: IndexPath(item: new.count - 1, section: 0), at: .bottom, animated: false)
                 view.layoutIfNeeded()
             }
-            if wasEmpty || wasAtBottom {
+            if wasEmpty || (wasAtBottom && !holdingStill) {
                 scrollToBottom(view)
                 // Cells are measured as they come on screen; one more pass lands on the true bottom.
                 DispatchQueue.main.async { [weak self, weak view] in
-                    guard let self, let view else { return }
+                    guard let self, let view, !self.holdingStill else { return }
                     view.layoutIfNeeded()
                     self.scrollToBottom(view)
                 }
@@ -152,6 +157,38 @@ struct TranscriptList: UIViewRepresentable {
         }
 
         // MARK: Position
+
+        /// A finger is selecting a message's text: nothing may move the content under it.
+        private var holdingStill: Bool { (view as? ResizeAwareCollectionView)?.holdingStill ?? false }
+
+        private var observingBackground: NSObjectProtocol?
+
+        deinit { if let observingBackground { NotificationCenter.default.removeObserver(observingBackground) } }
+
+        /// A selection hold ended: settle what was put off (the keyboard went, the reply grew) toward the bottom if
+        /// following, without moving the selected text out of sight; the rest follows once the selection goes.
+        func settleAfterHold() {
+            guard pinned, let view, !holdingStill else { return }
+            let bottom = bottomOffset(view)
+            var keep: ClosedRange<CGFloat>?
+            if let text = (view as? ResizeAwareCollectionView)?.selecting, text.window != nil, let range = text.selectedTextRange, !range.isEmpty {
+                let rects = text.selectionRects(for: range).map(\.rect).filter { !$0.isNull && !$0.isInfinite && $0.height > 0 }
+                if let first = rects.first {
+                    let span = text.convert(rects.dropFirst().reduce(first) { $0.union($1) }, to: view)
+                    keep = span.minY...span.maxY
+                }
+            }
+            let inset = view.adjustedContentInset
+            let target = TranscriptScroll.settleOffset(offset: view.contentOffset.y, bottom: bottom, viewport: view.bounds.height,
+                                                       insetTop: inset.top, insetBottom: inset.bottom, keep: keep)
+            guard abs(view.contentOffset.y - target) > 0.5 else { return }
+            UIView.animate(withDuration: 0.25) { view.contentOffset.y = target }
+        }
+
+        private func bottomOffset(_ view: UICollectionView) -> CGFloat {
+            TranscriptScroll.bottomOffset(contentHeight: view.contentSize.height, viewport: view.bounds.height,
+                                          insetTop: view.adjustedContentInset.top, insetBottom: view.adjustedContentInset.bottom)
+        }
 
         private func isAtBottom(_ view: UICollectionView) -> Bool {
             let visibleBottom = view.contentOffset.y + view.bounds.height - view.adjustedContentInset.bottom
@@ -170,9 +207,7 @@ struct TranscriptList: UIViewRepresentable {
 
         private func scrollToBottom(_ view: UICollectionView) {
             guard !items.isEmpty else { return }
-            let bottom = view.contentSize.height - view.bounds.height + view.adjustedContentInset.bottom
-            let top = -view.adjustedContentInset.top
-            let target = max(top, bottom)
+            let target = bottomOffset(view)
             if abs(view.contentOffset.y - target) > 0.5 { view.contentOffset.y = target }
         }
 
@@ -196,13 +231,13 @@ struct TranscriptList: UIViewRepresentable {
 
         /// The keyboard or the composer changed how much of the list shows: stay on the newest row if we were there.
         func visibleAreaChanged() {
-            guard pinned, let view else { return }
+            guard pinned, let view, !holdingStill else { return }
             StallWatch.shared.mark("list resized (keyboard or composer)")
             scrollToBottom(view)
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view {
+            if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating, let view, !holdingStill {
                 pinned = !hasNewer && isAtBottom(view)
                 if following?.wrappedValue != pinned { following?.wrappedValue = pinned }
             }
@@ -220,10 +255,35 @@ struct TranscriptList: UIViewRepresentable {
     }
 }
 
-/// Reports when its size changes (the keyboard appearing shrinks it).
+/// Reports when its size changes (the keyboard appearing shrinks it), and holds the content still while a finger
+/// is selecting a message's text.
 final class ResizeAwareCollectionView: UICollectionView {
     var onResize: (() -> Void)?
+    /// A hold has ended (the finger lifted, the touch was cancelled, the selection went, the app left): apply what
+    /// was put off. Called for every hold, so nothing put off is lost.
+    var onSettle: (() -> Void)?
     private var lastSize: CGSize = .zero
+    private var touchDown = false
+    private var heldDuringTouch = false
+    /// The message text view holding the selection, if any.
+    private(set) weak var selecting: UITextView?
+
+    /// A finger is down and a message's text has the selection: the list must not move (no follow-the-bottom
+    /// scroll for the keyboard going, a growing reply or a new row) until the finger lifts.
+    var holdingStill: Bool {
+        // Not `isFirstResponder`: the keyboard starts going while the text view is still becoming first responder.
+        // Scrolling the list by hand is not a hold: the reader moves it.
+        guard touchDown, !isDragging, !isDecelerating, let selecting else { return false }
+        return selecting.window != nil
+    }
+
+    override init(frame: CGRect, collectionViewLayout layout: UICollectionViewLayout) {
+        super.init(frame: frame, collectionViewLayout: layout)
+        let touches = TouchWatcher { [weak self] down in self?.touchChanged(down) }
+        addGestureRecognizer(touches)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -232,4 +292,72 @@ final class ResizeAwareCollectionView: UICollectionView {
             onResize?()
         }
     }
+
+    func selectionStarted(_ text: UITextView) {
+        selecting = text
+        if touchDown { heldDuringTouch = true }
+    }
+
+    func selectionEnded(_ text: UITextView) {
+        guard selecting === text else { return }
+        selecting = nil
+        if !touchDown { onSettle?() }
+    }
+
+    /// The app is leaving the foreground: end any hold now rather than wait for a touch that may never end.
+    func endHold() {
+        touchDown = false
+        heldDuringTouch = false
+        onSettle?()
+    }
+
+    private func touchChanged(_ down: Bool) {
+        touchDown = down
+        if down {
+            heldDuringTouch = selecting != nil
+        } else if heldDuringTouch {
+            heldDuringTouch = false
+            onSettle?()
+        }
+    }
+}
+
+/// Sees every touch on the list and its rows (including those its text views' own gestures take) without taking
+/// part: it never recognizes, never delays or cancels a touch, and nothing waits for it.
+private final class TouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private let onChange: (Bool) -> Void
+    private var down = 0
+
+    init(onChange: @escaping (Bool) -> Void) {
+        self.onChange = onChange
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if down == 0 { onChange(true) }
+        down += touches.count
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+
+    private func lift(_ touches: Set<UITouch>) {
+        down -= touches.count
+        if down <= 0 { state = .failed }
+    }
+
+    /// After the last touch ends, and when the system drops the gesture (an alert, the app leaving).
+    override func reset() {
+        super.reset()
+        down = 0
+        onChange(false)
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
