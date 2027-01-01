@@ -1030,6 +1030,16 @@ def _is_steer_injection(content) -> bool:
     return _mf.is_hidden(content, "user")
 
 
+def _reply_text(role, content):
+    """An assistant row's text as the transcript shows it: hermes' trailing
+    failed-edit footer replaced by its one-line notice
+    (parley_message_filters.soften_verifier_footer). Other roles unchanged."""
+    if role != "assistant":
+        return content
+    from . import parley_message_filters as _mf  # noqa: WPS433
+    return _mf.soften_verifier_footer(content)
+
+
 def _is_hidden_row(role, content, display_kind=None) -> bool:
     """Would this transcript row be filtered out of everything the user
     sees? One predicate for every read path
@@ -1750,7 +1760,7 @@ def _build_chronological_items(
             "id": int(r["id"]),
             "object": "message",
             "role": r["role"],
-            "content": _decode_multimodal_content(r["content"]),
+            "content": _reply_text(r["role"], _decode_multimodal_content(r["content"])),
             "created_at": int(r["timestamp"]) if r["timestamp"] else 0,
         }
         link = link_by_state_id.get(str(r["id"]))
@@ -2094,7 +2104,7 @@ def _build_v3_items(parley_db, state_db_path, chat_id: str) -> tuple:
             "role": r["role"],
             # Decode AFTER the seed check above, which must test the raw
             # prefix.
-            "content": _decode_multimodal_content(content),
+            "content": _reply_text(r["role"], _decode_multimodal_content(content)),
             "created_at": int(ts) if ts else 0,
             "parley_id": r["parley_id"],
         }

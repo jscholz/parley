@@ -37,6 +37,7 @@ except ImportError:  # pragma: no cover
     web = None  # type: ignore[assignment]
 
 from .parley_ids import PARLEY_SOURCE, _parse_gateway_id
+from .parley_message_filters import soften_verifier_footer
 from .parley_state import _is_compaction_seed, _is_hidden_row, display_cols
 
 
@@ -337,7 +338,7 @@ def _items_by_user_id(
             "id": int(row_id),
             "object": "message",
             "role": role,
-            "content": text,
+            "content": soften_verifier_footer(text) if role == "assistant" else text,
             "created_at": int(ts) if ts else 0,
         }
         if tool_name:

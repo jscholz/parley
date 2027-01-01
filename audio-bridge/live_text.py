@@ -15,6 +15,36 @@ _MD_EMPHASIS = re.compile(r"(\*\*|__|\*|_|`|~~)(?=\S)(.+?)(?<=\S)\1")
 _MD_TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{3,}.*$", re.M)
 _URL = re.compile(r"https?://\S+")
 
+# Hermes appends this to a reply when a file edit failed in the turn (agent/turn_explainers.py
+# _format_file_mutation_failure_footer, joined by agent/turn_finalizer.py with a blank line):
+#   ⚠️ File-mutation verifier: N file edit(s) FAILED this turn despite any wording above ...
+#     • `path` — [tool] error preview
+#     • … and M more
+# It is a screen notice, not speech. Same shape as the plugin's parley_message_filters
+# (split_verifier_footer); keep the two in step. A footer is the TAIL of the text: a header at a
+# line start after a blank line (or at the start), nothing but entry lines (bullets, or `path — [tool] …`) after it.
+_VERIFIER_FOOTER = re.compile(
+    r"(?:\A|(?<=\n)\n?)[ \t]*(?:\u26a0\ufe0f?[ \t]*)?\**File-mutation verifier:\**[ \t]*(\d+)[ \t]+file edits?(?:\(s\))?"
+    r"[ \t]+failed\b[^\n]*(?:\n[ \t]*(?:[•*-]|…|[^\n]*? — \[\w+\])[^\n]*)*[ \t\n]*\Z",
+    re.I)
+# The plugin's one-line replacement for that footer (parley_message_filters.verifier_notice): the
+# voice bridge reads replies from the plugin's /v1/responses, which is built from the chat's envelopes.
+_VERIFIER_NOTICE = re.compile(r"(?:\A|(?<=\n)\n?)[ \t]*(?:\u26a0\ufe0f?[ \t]*)(\d+) file edits? failed\.[ \t\n]*\Z")
+
+
+def split_verifier_footer(text: str):
+    """``(reply without the verifier footer, failed-edit count)``; the count is None when the
+    text carries no footer. A reply that only mentions the words is left whole."""
+    match = _VERIFIER_FOOTER.search(text or "") or _VERIFIER_NOTICE.search(text or "")
+    if not match:
+        return text, None
+    return text[:match.start()].rstrip(), int(match.group(1))
+
+
+def verifier_notice(count: int) -> str:
+    """What is said instead of the footer: no paths, no tool names."""
+    return "One file edit failed." if count == 1 else f"{count} file edits failed."
+
 
 def plain_text(text: str) -> str:
     """Markdown → the words, for a model that reads them aloud."""

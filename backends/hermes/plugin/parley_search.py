@@ -403,6 +403,8 @@ def fetch_candidates(conn: sqlite3.Connection, q: str, sources: Sequence[str],
         root = roots.get(session_id)
         if root is None or root[1] not in allowed:
             continue
+        if role == "assistant":
+            content = _mf.soften_verifier_footer(content)
         out.append((message_id, role, content, timestamp, root[0], root[1], root[2],
                     parley_id or None))
     return out

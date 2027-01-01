@@ -10,7 +10,7 @@ from sage_assist import Assist, Completion, ExternalTranscripts, OpenAICompatibl
 
 from agent_turn import AgentReply
 from live_context import Identity, LiveConfig, StartContext
-from live_text import MEETING_PREAMBLE, meeting_public, plain_text, spoken
+from live_text import MEETING_PREAMBLE, meeting_public, plain_text, split_verifier_footer, spoken, verifier_notice
 from live_stt import SttPort, Transcriber
 
 
@@ -83,7 +83,13 @@ def public_result(text, *, user_name, whole=True):
     owner's screen comes FIRST, so cutting a long answer can never drop it. An agent's answer
     (``whole``) is not cut here: Assist speaks whole sentences within its budget and reports what
     it left out. Anything else through this filter (a supervisor's "say", a check's correction)
-    is not shaped by Assist, so it is capped here."""
+    is not shaped by Assist, so it is capped here.
+
+    Hermes' failed-edit footer is never spoken. The owner still learns something failed: one plain
+    sentence, FIRST like the screen note, so shaping a long answer cannot cut it."""
+    text, failed = split_verifier_footer(text)
+    if failed:
+        text = f"{verifier_notice(failed)}\n{text.lstrip()}"
     if re.search(r"\bPRIVATE:", text, re.I):
         text = f"I've put the details on {user_name}'s screen.\n" + meeting_public(text, fallback="")
     return plain_text(text.strip()) if whole else spoken(text.strip())

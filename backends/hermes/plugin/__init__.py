@@ -2761,6 +2761,9 @@ class ParleyAdapter(BasePlatformAdapter):
         origin = ((self.__dict__.get("_input_origins") or {}).get(uid) if uid
                   else self.reply_origin(reply_to))
         verdict = _mf.classify(content or "", "assistant", metadata, origin=origin)
+        # hermes' failed-edit footer rides the END of a reply: the chat, the
+        # push text and the stored twin get its one-line notice instead.
+        content = _mf.soften_verifier_footer(content)
         if verdict == "hide":
             rule = _mf.match(content or "", "assistant")
             logger.info("[parley] filtered send chat=%s rule=%s text=%r", chat_id,

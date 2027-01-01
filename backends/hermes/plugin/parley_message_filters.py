@@ -328,6 +328,64 @@ def strip_machinery_markers(text: Any) -> Any:
     return _MARKER_LONE.sub("", _MARKER_PAIR.sub("", text))
 
 
+# ── The failed-edit footer hermes appends to a reply ──────────────────
+# hermes (agent/turn_finalizer._append_file_mutation_footer, text from
+# agent/turn_explainers._format_file_mutation_failure_footer and the
+# ``explainer.file_mutation.*`` strings) joins this to the END of the agent's
+# own reply with a blank line when a file edit failed and was never redone:
+#
+#   <reply prose>
+#
+#   ⚠️ File-mutation verifier: N file edit(s) FAILED this turn despite any wording above …
+#     • `path` — [tool] one-line error preview        (≤10 lines)
+#     • … and M more
+#
+# It is machine text embedded IN a reply, so the whole-message hide/pulse
+# rules cannot take it; the rule here is the smallest extension: split the
+# trailing footer off, keep the prose, and show the information as one
+# compact line (no paths, no "File-mutation verifier" wording). The live
+# send(), every transcript reader (v2, v3, envelope twins) and search ask
+# this one function, so chat, push text and history agree. The voice bridge
+# has the same matcher (audio-bridge/live_text.py); keep the two in step —
+# it also recognises this one-line notice, because the voice bridge reads
+# replies from /v1/responses, which is built from the same send() envelopes.
+# The per-file detail stays in the turn's tool activity (the failed
+# write_file/patch results), which is where it lives in hermes too.
+# A footer is the TAIL of the text, so a reply that merely mentions the words
+# (mid-sentence, or on a line followed by more prose) is left whole.
+_VERIFIER_FOOTER = re.compile(
+    r"(?:\A|(?<=\n)\n?)[ \t]*(?:\u26a0\ufe0f?[ \t]*)?\**File-mutation verifier:\**[ \t]*(\d+)[ \t]+file edits?(?:\(s\))?"
+    r"[ \t]+failed\b[^\n]*(?:\n[ \t]*(?:[•*-]|…|[^\n]*? — \[\w+\])[^\n]*)*[ \t\n]*\Z",
+    re.IGNORECASE)
+
+
+def split_verifier_footer(text: Any) -> Tuple[Any, Optional[int]]:
+    """``(reply without the footer, failed-edit count)``; the count is None
+    (and ``text`` returned unchanged) when there is no footer."""
+    if not isinstance(text, str) or "verifier" not in text.lower():
+        return text, None
+    m = _VERIFIER_FOOTER.search(text)
+    if not m:
+        return text, None
+    return text[:m.start()].rstrip(), int(m.group(1))
+
+
+def verifier_notice(count: int) -> str:
+    """The compact line shown in place of the footer."""
+    what = "1 file edit failed" if count == 1 else f"{count} file edits failed"
+    return f"⚠️ {what}."
+
+
+def soften_verifier_footer(text: Any) -> Any:
+    """``text`` with a trailing verifier footer replaced by its one-line
+    notice; anything else unchanged. Idempotent."""
+    prose, count = split_verifier_footer(text)
+    if count is None:
+        return text
+    notice = verifier_notice(count)
+    return f"{prose}\n\n{notice}" if prose else notice
+
+
 def describe_builtin() -> str:
     """One line for the read-only settings row."""
     return " · ".join(r.label for r in BUILTIN_RULES)
