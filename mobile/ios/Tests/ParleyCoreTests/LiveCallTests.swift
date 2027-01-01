@@ -111,6 +111,9 @@ final class CallStyleTests: XCTestCase {
     func testOfferRouting() throws {
         let live = try XCTUnwrap(CallTransport.duplex.offer(sdp: "s", chatID: "parley:x", serverVoice: false, voice: "v", keyterms: []))
         XCTAssertEqual(live["echoCancelled"] as? Bool, true)
+        // The bridge renders the call's cues into the call audio; the app plays none itself.
+        XCTAssertEqual(live["callCues"] as? String, "stream")
+        XCTAssertNoThrow(try VoiceProtocol.offer(sdp: "s", chat: "parley:x", keyterms: [], save: .text).encode(transport: .signaling))
         XCTAssertTrue(JSONSerialization.isValidJSONObject(live))
         XCTAssertEqual(live["mode"] as? String, "live")
         XCTAssertEqual(live["chat_id"] as? String, "parley:x")
@@ -209,7 +212,7 @@ final class DuplexEnvelopeTests: XCTestCase {
         XCTAssertNil(state.captureID)
     }
 
-    // docs/LIVE_VOICE.md §Hand-over cues; the same rule as src/audio/realtime/handoverCues.ts.
+    // docs/LIVE_VOICE.md §Call cues; the same rule as src/audio/realtime/handoverCues.ts.
     func testHandoverCuesOncePerHandover() {
         func step(_ name: String) -> CallCue? {
             receive(#"{"type":"live-delegation","state":"\#(name)"}"#)

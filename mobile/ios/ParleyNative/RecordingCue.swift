@@ -64,33 +64,3 @@ final class RecordingCue {
         }
     }
 }
-
-/// A live call's hand-over cues (CallCue), played in the call's own audio session: the app's AVAudioSession, which
-/// the WebRTC call holds as play-and-record / voice chat while the call is up. The level is baked into the PCM
-/// (about −24 dBFS); there is no sound setting on this phone to follow.
-// VERIFY-COMPILE: AVAudioPlayer inside an active RTCAudioSession; on a device: audible (voice processing may duck
-// other audio) and whether the call's echo canceller hears it (CallSession holds the microphone silent meanwhile).
-@MainActor
-final class CallCuePlayer {
-    private var players: [CallCue: AVAudioPlayer] = [:]
-
-    func prepare() {
-        for cue in CallCue.allCases where players[cue] == nil {
-            players[cue] = RecordingCue.wavPlayer(cue.samples(44100), rate: 44100)
-            players[cue]?.prepareToPlay()
-        }
-    }
-
-    /// True when it started playing.
-    func play(_ cue: CallCue) -> Bool {
-        prepare()
-        guard let player = players[cue] else { return false }
-        player.stop()
-        player.currentTime = 0
-        return player.play()
-    }
-
-    func stop() {
-        for player in players.values { player.stop() }
-    }
-}

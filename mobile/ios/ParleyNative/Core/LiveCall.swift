@@ -265,8 +265,9 @@ struct LiveCallState {
     private(set) var recordingDetail: String?
     private(set) var captureID: String?
     private(set) var asking = false
-    /// The hand-over cue to sound, set by `receive`; CallSession takes it (takeCue). docs/LIVE_VOICE.md §Hand-over cues:
+    /// The hand-over cue the events call for, set by `receive` (takeCue). docs/LIVE_VOICE.md §Call cues:
     /// `handover` for every hand-over started, `answer` before every spoken hand-over result, at most one per hand-over.
+    /// The app no longer sounds it: the offer asks the bridge to render the cues into the call audio (`callCues: stream`).
     private(set) var cue: CallCue?
     private var asked = 0
     private var answered = 0

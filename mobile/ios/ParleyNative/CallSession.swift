@@ -351,8 +351,6 @@ final class CallSession {
         reply = RecordedReply()
         reading?.stop()
         reading = nil
-        cues.stop()
-        cueHolds = 0
         Self.current = nil
         let old = peerID
         teardown()
@@ -399,31 +397,15 @@ final class CallSession {
         }
         muted.toggle()
         if muted { micLevel = 0 }
-        mic?.isEnabled = !muted && cueHolds == 0
+        mic?.isEnabled = !muted
     }
 
-    // MARK: Hand-over cues (docs/LIVE_VOICE.md §Hand-over cues)
-
-    private let cues = CallCuePlayer()
-    /// Cues playing now that hold the microphone silent.
-    private var cueHolds = 0
-
-    /// Play a hand-over cue in the call's audio session. The cue must never reach the server as the user's audio,
-    /// and whether WebRTC's echo canceller hears an AVAudioPlayer is not something this app can check; so unless the
-    /// output is wired headphones, the microphone track sends silence for the cue and a short echo tail. The user's
-    /// own mute is left as it is.
-    private func sound(_ cue: CallCue) {
-        guard transport == .duplex, cues.play(cue), !AudioOwner.shared.headphones, let mic else { return }
-        cueHolds += 1
-        mic.isEnabled = false
-        let hold = Int(cue.duration * 1000) + 150
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(hold))
-            guard let self else { return }
-            self.cueHolds = max(0, self.cueHolds - 1)
-            if self.cueHolds == 0 { self.mic?.isEnabled = !self.muted }
-        }
-    }
+    // Call cues (ready, hand-over, answer) are rendered by the bridge into the call audio it sends (the offer's
+    // `callCues: stream`, docs/LIVE_VOICE.md §Call cues), so they play through WebRTC's voice-processing output like
+    // the agent's voice and the echo canceller has them as far-end audio. The app used to play them with an
+    // AVAudioPlayer beside the call, outside the canceller's reference; on 2027-01-01 the microphone carried a leak at
+    // exactly the two cue moments (the answer's first words at full level after the answer cue). No second player,
+    // no microphone hold.
 
     /// Stop the agent talking (the user tapped, rather than spoke over it).
     func interrupt() {
@@ -538,7 +520,7 @@ final class CallSession {
         ])
         let source = factory.audioSource(with: constraints)
         let track = factory.audioTrack(with: source, trackId: "mic")
-        track.isEnabled = !muted && cueHolds == 0
+        track.isEnabled = !muted
         peer.add(track, streamIds: ["call"])
         mic = track
 
@@ -753,7 +735,6 @@ final class CallSession {
             guard let event = try? VoiceProtocol.decode(data, transport: .dc, policy: .receiving) else { return }
             handlePlayback(event)
             if let reason = live.receive(event) { return fail(reason) }
-            if let cue = live.takeCue() { sound(cue) }
             poorLink = live.poorLink
             switch live.link {
             case .connecting: phase = .connecting

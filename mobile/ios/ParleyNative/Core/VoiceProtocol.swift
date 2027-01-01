@@ -121,7 +121,8 @@ struct VoiceProtocol: Sendable {
         case .offer:
             return (["mode": .string, "sdp": .string], admission.merging([
                 "meeting": .string, "chat_id": .string, "capture_id": .string, "liveCallSave": .string,
-                "run_id": .string, "variant": .string, "conv_name": .nullable, "voice": .string, "keyterms": .strings]) { _, new in new })
+                "run_id": .string, "variant": .string, "conv_name": .nullable, "voice": .string, "keyterms": .strings,
+                "callCues": .string]) { _, new in new })
         case .answer: return (["sdp": .string, "peer_id": .string], ["mode": .string])
         case .start:
             return (["mode": .string, "meeting": .string, "capture_id": .string, "chat_id": .string,
@@ -241,9 +242,13 @@ struct VoiceProtocol: Sendable {
         VoiceProtocol(kind: .offer, fields: ["mode": "probe", "sdp": sdp, "run_id": run, "variant": variant.rawValue])
     }
 
+    /// `callCues: stream`: the bridge renders the call's cues (ready, hand-over, answer) into the call audio it sends
+    /// (audio-bridge/live_cues.py), so they play through WebRTC's own voice-processing output and the echo canceller
+    /// has them as far-end audio. The app plays no cue of its own during a call (docs/LIVE_VOICE.md §Call cues).
     static func offer(sdp: String, chat: String, keyterms: [String], save: LiveCallSave) -> VoiceProtocol {
         VoiceProtocol(kind: .offer, fields: ["mode": "live", "sdp": sdp, "chat_id": chat, "conv_name": NSNull(),
-                                            "keyterms": keyterms, "echoCancelled": true, "liveCallSave": save.rawValue])
+                                            "keyterms": keyterms, "echoCancelled": true, "liveCallSave": save.rawValue,
+                                            "callCues": "stream"])
     }
 
     // HTTP responses may lack type or mode. Both call paths historically require only these two fields.
