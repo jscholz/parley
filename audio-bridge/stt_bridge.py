@@ -815,7 +815,7 @@ async def _run_stt(
         # silence = the smoking-gun line tonight's logs were missing.
         resumed_at: Optional[float] = None
         voice_last_at = 0.0
-        stall_logged_at = 0.0
+        stall_logged_at = float("-inf")  # never logged (0.0 read as "logged at boot": no first line in the first RELOG_S of uptime)
         probe_i = 0
         # Whether we've already logged the post-halt speaker-tail hold
         # for the current tail window (one line per barge, not per frame).
@@ -923,7 +923,7 @@ async def _run_stt(
                 # First forwarded frame of a listening window (call
                 # start or post-TTS resume) — anchor the stall clock.
                 resumed_at = now_mono
-                stall_logged_at = 0.0
+                stall_logged_at = float("-inf")  # never logged (0.0 read as "logged at boot": no first line in the first RELOG_S of uptime)
             # ── Stall detector: voice-level mic audio with no
             # transcripts for STALL_AFTER_S. 10 Hz peak probe keeps the
             # per-frame cost negligible; the log is rate-limited to one
