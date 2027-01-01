@@ -20,6 +20,8 @@ struct TranscriptList: UIViewRepresentable {
     var following: Binding<Bool> = .constant(true)
     /// Set to true to scroll to the bottom and follow again; reset by the list.
     var returnToBottom: Binding<Bool> = .constant(false)
+    /// The jump-to-latest button's state, for the chat screen to draw.
+    var jump: Binding<TranscriptScroll.Jump> = .constant(.init())
     let onReachTop: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -48,6 +50,7 @@ struct TranscriptList: UIViewRepresentable {
         context.coordinator.hasNewer = hasNewer
         context.coordinator.onReachBottom = onReachBottom
         context.coordinator.following = following
+        context.coordinator.jump = jump
         if view.contentInset.bottom != bottomInset {
             view.contentInset.bottom = bottomInset
             view.verticalScrollIndicatorInsets.bottom = bottomInset
@@ -78,7 +81,11 @@ struct TranscriptList: UIViewRepresentable {
         private var askedForOlder = false
         /// The reader is at the newest row and wants to stay there. Only their own scrolling changes it, so a
         /// growing reply, a new row or the keyboard never knocks the view off the bottom.
-        private var pinned = true
+        private var pinned = true { didSet { if pinned { unseen.removeAll() } } }
+        /// Replies that arrived while the reader was scrolled up (the button's badge); cleared once following again.
+        private var unseen = Set<Int>()
+        private var jumpState = TranscriptScroll.Jump()
+        var jump: Binding<TranscriptScroll.Jump>?
         private var sizeObservation: NSKeyValueObservation?
         /// How close to the bottom still counts as "reading the newest row".
         private let followSlack: CGFloat = 60
@@ -93,7 +100,9 @@ struct TranscriptList: UIViewRepresentable {
             sizeObservation = view.observe(\.contentSize, options: [.old, .new]) { [weak self] view, change in
                 guard change.oldValue?.height != change.newValue?.height else { return }
                 MainActor.assumeIsolated {
-                    guard let self, self.pinned, !view.isDragging, !view.isDecelerating, !self.holdingStill else { return }
+                    guard let self else { return }
+                    defer { self.updateJump(view) }
+                    guard self.pinned, !view.isDragging, !view.isDecelerating, !self.holdingStill else { return }
                     self.scrollToBottom(view)
                 }
             }
@@ -120,6 +129,7 @@ struct TranscriptList: UIViewRepresentable {
             askedForNewer = false
             let anchor = wasEmpty || wasAtBottom ? nil : topAnchor(view)
             let changed = new.filter { item in byID[item.id].map { $0 != item } ?? false }.map(\.id)
+            if !wasAtBottom { unseen.formUnion(TranscriptScroll.arrivals(from: old, to: new)) }
 
             items = new
             byID = Dictionary(new.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -147,6 +157,7 @@ struct TranscriptList: UIViewRepresentable {
             } else if let anchor {
                 restore(anchor, in: view)
             }
+            updateJump(view)
         }
 
         /// Bring one row to the middle of the screen and stop following the bottom.
@@ -197,12 +208,29 @@ struct TranscriptList: UIViewRepresentable {
 
         var following: Binding<Bool>?
 
-        /// Back to the newest rows, and keep following them.
+        /// Back to the newest rows, and keep following them. From far up, jump to a screen above the bottom first, so
+        /// only the last screenful scrolls.
         func followAgain() {
             guard let view else { return }
             pinned = true
             following?.wrappedValue = true
+            view.setContentOffset(view.contentOffset, animated: false)   // stops a fling in progress
+            let start = TranscriptScroll.jumpStart(offset: view.contentOffset.y, bottom: bottomOffset(view), viewport: view.bounds.height)
+            if start > view.contentOffset.y + 0.5 { view.contentOffset.y = start }
             UIView.animate(withDuration: 0.25) { self.scrollToBottom(view) }
+            updateJump(view)
+        }
+
+        /// Show the jump-to-latest button when the reader is more than the threshold above the bottom.
+        private func updateJump(_ view: UICollectionView) {
+            var state = TranscriptScroll.Jump(shown: TranscriptScroll.showsJump(offset: view.contentOffset.y, bottom: bottomOffset(view), hasNewer: hasNewer),
+                                              unseen: unseen.count)
+            if pinned { state.shown = false }
+            guard state != jumpState else { return }
+            jumpState = state
+            // Off the update pass: this can run inside SwiftUI's update of the list.
+            let binding = jump
+            DispatchQueue.main.async { if binding?.wrappedValue != state { binding?.wrappedValue = state } }
         }
 
         private func scrollToBottom(_ view: UICollectionView) {
@@ -241,6 +269,7 @@ struct TranscriptList: UIViewRepresentable {
                 pinned = !hasNewer && isAtBottom(view)
                 if following?.wrappedValue != pinned { following?.wrappedValue = pinned }
             }
+            if let view { updateJump(view) }
             if hasNewer, !askedForNewer, !items.isEmpty,
                scrollView.contentOffset.y + scrollView.bounds.height > scrollView.contentSize.height - 700 {
                 askedForNewer = true

@@ -48,4 +48,45 @@ final class TranscriptScrollTests: XCTestCase {
     func testSettleWithoutASelectionIsTheBottom() {
         XCTAssertEqual(TranscriptScroll.settleOffset(offset: 1280, bottom: 980, viewport: 1100, insetTop: 0, insetBottom: composer, keep: nil), 980)
     }
+
+    // MARK: Jump to latest
+
+    func testJumpShowsPastTheWebThreshold() {
+        XCTAssertEqual(TranscriptScroll.jumpThreshold, 300)
+        XCTAssertFalse(TranscriptScroll.showsJump(offset: 1280, bottom: 1280, hasNewer: false))
+        XCTAssertFalse(TranscriptScroll.showsJump(offset: 980, bottom: 1280, hasNewer: false), "exactly 300 up: still near the bottom")
+        XCTAssertTrue(TranscriptScroll.showsJump(offset: 979, bottom: 1280, hasNewer: false))
+        // A window with newer rows not loaded has its own Latest button.
+        XCTAssertFalse(TranscriptScroll.showsJump(offset: 0, bottom: 1280, hasNewer: true))
+    }
+
+    func testJumpAnimatesOnlyTheLastScreenful() {
+        // Far up: start one screen above the bottom.
+        XCTAssertEqual(TranscriptScroll.jumpStart(offset: 0, bottom: 20_000, viewport: 800), 19_200)
+        // Within a screen: animate from where the reader is.
+        XCTAssertEqual(TranscriptScroll.jumpStart(offset: 19_500, bottom: 20_000, viewport: 800), 19_500)
+        // Past the bottom (held still during a selection): never start below it.
+        XCTAssertEqual(TranscriptScroll.jumpStart(offset: 20_300, bottom: 20_000, viewport: 800), 20_000)
+    }
+
+    private func reply(_ id: Int) -> TranscriptItem { .assistant(Message(id: id, key: nil, text: "r\(id)", date: nil)) }
+    private func mine(_ id: Int) -> TranscriptItem { .user(Message(id: id, key: nil, text: "u\(id)", date: nil)) }
+
+    func testArrivalsCountRepliesAddedAtTheEnd() {
+        let old = [mine(1), reply(2)]
+        XCTAssertEqual(TranscriptScroll.arrivals(from: old, to: old + [mine(3), reply(4), .working(id: 5)]), [4])
+        XCTAssertEqual(TranscriptScroll.arrivals(from: old, to: old + [.spoken(Message(id: 6, key: nil, text: "s", date: nil), role: "assistant"),
+                                                                       .spoken(Message(id: 7, key: nil, text: "s", date: nil), role: "user"),
+                                                                       .approval(id: 8, key: nil, text: "run", date: nil)]), [6, 8])
+    }
+
+    func testArrivalsIgnoreAnOlderPageAndEditsAndAFirstLoad() {
+        let old = [mine(10), reply(11)]
+        // An older page loaded above.
+        XCTAssertEqual(TranscriptScroll.arrivals(from: old, to: [reply(1), reply(2)] + old), [])
+        // A streaming reply growing in place.
+        XCTAssertEqual(TranscriptScroll.arrivals(from: old, to: [mine(10), .assistant(Message(id: 11, key: nil, text: "more", date: nil))]), [])
+        // The chat's first load is not "new while scrolled up".
+        XCTAssertEqual(TranscriptScroll.arrivals(from: [], to: old), [])
+    }
 }
