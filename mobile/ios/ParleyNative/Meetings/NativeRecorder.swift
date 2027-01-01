@@ -21,7 +21,7 @@ import UserNotifications
 /// on `.ended`, restarts the engine; an `AVAudioEngineConfigurationChange`
 /// (route change, headset unplug) restarts it in place; a watchdog treats
 /// five seconds without an input buffer as an interruption and keeps
-/// retrying every three seconds until the mic is back or the user stops.
+/// retrying (see `MicReacquire`) until the mic is back or the user stops.
 /// Every entry into `.interrupted` therefore has an owner that leaves it.
 ///
 /// 2026-12-09 — two meetings lost again (19:04 of 39:21 recorded; 4 s of a
@@ -65,6 +65,16 @@ import UserNotifications
 ///     mixable for the rest of the recording (a mixable session interrupts
 ///     nobody, which is what iOS objects to) and retries at once. Whether iOS
 ///     then lets the engine start ('!rec' if not) is recorded in the journal.
+///
+/// 2026-12-31 — 2 min 14 s of a meeting lost with the app in front (an interruption that iOS never reported as
+/// ended; 43 attempts found the session active with no input). When to try again, what is journaled and what
+/// the user is told now live in `MicReacquire` (Core, tested against that journal); this class carries them out:
+///  9. One timer for the next attempt, always armed while interrupted; "interruption ended", the app coming to
+///     the front and a route change pull it in. Every attempt is a journal line.
+/// 10. A session that keeps activating without an input is deactivated and built again (front only).
+/// 11. The notice says what is true: in front, "resumes by itself"; in the background, "open Parley" — a
+///     backgrounded app that is not recording is suspended about 30 s after the microphone goes, and then
+///     nothing here runs until it is opened. A reminder is left with iOS for the two-minute mark.
 ///
 /// State is reported to a delegate (the Capacitor plugin forwards it to JS
 /// as events). The JS side never changes recorder state except through
@@ -186,8 +196,8 @@ final class NativeRecorder {
     // Interruption accounting + evidence (2026-12-09).
     private var interruptions = 0
     private var lostMs: Int64 = 0
-    private var interruptedAt: Date?
-    private var reacquireAttempts = 0
+    /// When to try for the microphone again; `mic.isLost` is the `.interrupted` state's clock.
+    private var mic = MicReacquire()
     /// Set when iOS refused to re-activate the non-mixable session from the background ('!int'); see 8 above.
     private var mixableFallback = false
     private var lastError: String?
@@ -196,9 +206,13 @@ final class NativeRecorder {
     private var journalURL: URL?
     private var pausedNotice: DispatchWorkItem?
     private var pausedNoticeShown = false
+    /// The wording on screen is the background one ("open Parley").
+    private var pausedNoticeForBackground = false
     /// Background-task id; touched on the main thread only.
     private var bgTask: UIBackgroundTaskIdentifier = .invalid
     static let pausedNotificationId = "parley.recorder.paused"
+    static let reminderNotificationId = "parley.recorder.paused.reminder"
+    private static func now() -> TimeInterval { Date().timeIntervalSince1970 }
 
     /// Read without the queue on purpose: AppDelegate asks from audio
     /// session notification handlers, which may run while the recorder
@@ -241,8 +255,7 @@ final class NativeRecorder {
             self.interruptions = 0
             self.mixableFallback = false
             self.lostMs = 0
-            self.interruptedAt = nil
-            self.reacquireAttempts = 0
+            self.mic = MicReacquire()
             self.lastError = nil
             self.appState = "active"          // start() is a tap: the app is in front
             self.journalLines = []
@@ -273,7 +286,7 @@ final class NativeRecorder {
     func stop() -> Int {
         return queue.sync {
             guard state != .stopped else { return sealedCount }
-            if let since = interruptedAt { lostMs += Int64(Date().timeIntervalSince(since) * 1000); interruptedAt = nil }
+            lostMs += mic.end(at: Self.now())
             journalLocked("stopped sealed=\(sealedCount + (fileFrames > 0 ? 1 : 0)) interruptions=\(interruptions) lost_ms=\(lostMs)")
             sealSegmentLocked()
             tearDownLocked()
@@ -299,6 +312,10 @@ final class NativeRecorder {
             sealSegmentLocked()
             stopEngineLocked()
             stopReacquireLocked()
+            // The user paused: nothing is "lost" from here, and nothing tries to record.
+            lostMs += mic.end(at: Self.now())
+            cancelPausedNoticeLocked(resumed: false)
+            endBackgroundTask()
             setStateLocked(.paused, reason: "paused")
         }
     }
@@ -322,9 +339,9 @@ final class NativeRecorder {
                 sealed: sealedCount, mime: captureId == nil ? nil : "audio/mp4", reason: reason,
                 captureMode: captureMode, sessionCategory: session.category.rawValue, route: route,
                 interruptions: interruptions,
-                lostMs: lostMs + (interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0),
-                interruptedForMs: interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) },
-                reacquireAttempts: reacquireAttempts, lastError: lastError, appState: appState,
+                lostMs: lostMs + mic.lostMs(at: Self.now()),
+                interruptedForMs: mic.isLost ? mic.lostMs(at: Self.now()) : nil,
+                reacquireAttempts: mic.attempts, lastError: lastError, appState: appState,
                 journal: Array(journalLines.suffix(14))
             )
         }
@@ -636,30 +653,31 @@ final class NativeRecorder {
         guard state == .recording || state == .interrupted else { return }
         sealSegmentLocked()
         stopEngineLocked()
-        if state != .interrupted {
+        let first = state != .interrupted
+        mic.lost(at: Self.now())
+        if first {
             interruptions += 1
-            interruptedAt = Date()
-            reacquireAttempts = 0
             setStateLocked(.interrupted, reason: reason)
             journalLocked("INTERRUPTED: \(reason)\(lastError.map { " (\($0))" } ?? "")")
             // In the background an app that is not doing audio is suspended
             // within seconds. Ask for the time iOS will give (about 30 s) so
-            // the retry loop below runs, and tell the user if it runs out.
+            // the attempts below run, and tell the user if it runs out.
             beginBackgroundTask()
             schedulePausedNoticeLocked()
         } else {
             journalLocked("still interrupted: \(reason)")
         }
-        startReacquireLocked()
+        armReacquireLocked()
     }
 
-    /// Try to get the engine back; keep trying every 3 s until it works
-    /// or the user stops/pauses. The only way out of `.interrupted`.
-    private func startReacquireLocked() {
+    /// One timer, for `mic.nextAttemptAt`. While `.interrupted` it is always armed: the only way out of
+    /// `.interrupted` is an attempt that works, or the user stopping or pausing.
+    private func armReacquireLocked() {
         stopReacquireLocked()
+        guard state == .interrupted, let due = mic.nextAttemptAt else { return }
         let t = DispatchSource.makeTimerSource(queue: queue)
-        t.schedule(deadline: .now() + 1.0, repeating: 3.0)
-        t.setEventHandler { [weak self] in self?.tryReacquireLocked(why: "retry") }
+        t.schedule(deadline: .now() + max(0, due - Self.now()))
+        t.setEventHandler { [weak self] in self?.tryReacquireLocked() }
         t.resume()
         reacquire = t
     }
@@ -669,39 +687,59 @@ final class NativeRecorder {
         reacquire = nil
     }
 
-    private func tryReacquireLocked(why: String) {
+    /// iOS said something that can mean the microphone is free: try now rather than at the next tick.
+    private func signalLocked(_ signal: MicReacquire.Signal) {
+        guard state == .interrupted else { return }
+        if mic.signal(signal, at: Self.now()) { armReacquireLocked() }
+    }
+
+    /// Deactivate, so the attempt that follows negotiates the route from nothing. For a session that keeps
+    /// coming back active with no input (2026-12-31). Nobody is told to resume: we are about to take it back.
+    private func rebuildSessionLocked() {
+        releaseInputLocked()
+        do { try AVAudioSession.sharedInstance().setActive(false) }
+        catch { journalLocked("could not deactivate the session to rebuild it: \(NativeRecorder.describe(error))") }
+    }
+
+    /// The scheduled attempt (timer), or one the caller wants now (`why`).
+    private func tryReacquireLocked(why forced: String? = nil) {
         guard state == .interrupted else { stopReacquireLocked(); return }
-        reacquireAttempts += 1
+        guard let attempt = mic.begin(at: Self.now(), inFront: appState == "active", forced: forced) else {
+            armReacquireLocked()
+            return
+        }
+        if attempt.resetSession { rebuildSessionLocked() }
         do {
             // The whole configuration, not just setActive: whoever took the
             // microphone may have changed the category too.
             try startSegmentLocked()
             stopReacquireLocked()
-            let lost = interruptedAt.map { Int64(Date().timeIntervalSince($0) * 1000) } ?? 0
+            let lost = mic.end(at: Self.now())
             lostMs += lost
-            interruptedAt = nil
             lastError = nil
             setStateLocked(.recording, reason: "mic re-acquired")
-            journalLocked("RESUMED after \(lost) ms (\(why), attempt \(reacquireAttempts))")
+            journalLocked(MicReacquire.resumedLine(attempt, lostMs: lost))
             cancelPausedNoticeLocked(resumed: true, lostThisTimeMs: lost)
             endBackgroundTask()
         } catch {
             let desc = NativeRecorder.describe(error)
-            // Every attempt is counted; the journal gets the first, every
-            // change of error, every attempt an event triggered (interruption
-            // ended, app state), and one line a minute after that.
-            if desc != lastError || reacquireAttempts == 1 || reacquireAttempts % 20 == 0 || why != "retry" {
-                journalLocked("re-acquire failed (\(why), attempt \(reacquireAttempts)): \(desc)")
-            }
+            var noInput = false
+            if case RecorderError.noInput = error { noInput = true }
+            // Every attempt and its outcome is a line (see MicReacquire).
+            journalLocked(MicReacquire.failedLine(attempt, desc))
             lastError = desc
             stopEngineLocked()
+            mic.failed(noInput: noInput, at: Self.now())
             // '!int' from the background once the interruption is over: iOS will not let a non-mixable session
             // interrupt others from here. Fall back to a mixable one and try again straight away.
-            if (error as NSError).code == 560557684, appState == "background", !mixableFallback, why != "retry" || reacquireAttempts >= 3 {
+            if (error as NSError).code == 560557684, appState == "background", !mixableFallback,
+               attempt.why != MicReacquire.timer || attempt.number >= 3 {
                 mixableFallback = true
                 journalLocked("background re-activation refused ('!int'): retrying with a mixable session")
                 tryReacquireLocked(why: "mixable fallback")
+                return
             }
+            armReacquireLocked()
         }
     }
 
@@ -737,34 +775,48 @@ final class NativeRecorder {
 
     /// A recording that has been without the microphone for 15 s says so,
     /// out loud, on the lock screen — not an hour later in a transcript.
+    /// The two-minute reminder is left with iOS, so it arrives even if the
+    /// app has been suspended by then.
     private func schedulePausedNoticeLocked() {
         pausedNotice?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.postPausedNoticeLocked() }
         pausedNotice = work
-        queue.asyncAfter(deadline: .now() + 15.0, execute: work)
+        queue.asyncAfter(deadline: .now() + MicReacquire.noticeAfter, execute: work)
+        let content = UNMutableNotificationContent()
+        content.title = MicReacquire.reminder.title
+        content.body = MicReacquire.reminder.body
+        content.sound = .default
+        if #available(iOS 15.0, *) { content.interruptionLevel = .timeSensitive }
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: MicReacquire.reminderAfter, repeats: false)
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: NativeRecorder.reminderNotificationId, content: content, trigger: trigger), withCompletionHandler: nil)
     }
 
-    private func postPausedNoticeLocked() {
-        guard state == .interrupted, !pausedNoticeShown else { return }
+    /// `again`: the app moved to the background with the in-front wording on screen; replace it.
+    private func postPausedNoticeLocked(again: Bool = false) {
+        guard state == .interrupted, again || !pausedNoticeShown else { return }
         pausedNoticeShown = true
+        pausedNoticeForBackground = appState == "background"
+        let notice = MicReacquire.notice(reason: reason, background: pausedNoticeForBackground)
         let content = UNMutableNotificationContent()
-        content.title = "Recording paused"
-        content.body = "Parley lost the microphone (\(reason ?? "unknown reason")). Open Parley to resume."
+        content.title = notice.title
+        content.body = notice.body
         content.sound = .default
         if #available(iOS 15.0, *) { content.interruptionLevel = .timeSensitive }
         let req = UNNotificationRequest(identifier: NativeRecorder.pausedNotificationId, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req) { err in
             if let err = err { NSLog("[Parley] recorder: could not post the paused notification: \(err.localizedDescription)") }
         }
-        journalLocked("posted the 'Recording paused' notification")
+        journalLocked("posted the 'Recording paused' notification (\(pausedNoticeForBackground ? "open Parley" : "resumes by itself"))")
     }
 
     private func cancelPausedNoticeLocked(resumed: Bool, lostThisTimeMs: Int64 = 0) {
         pausedNotice?.cancel()
         pausedNotice = nil
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [NativeRecorder.reminderNotificationId])
+        center.removeDeliveredNotifications(withIdentifiers: [NativeRecorder.reminderNotificationId])
         guard pausedNoticeShown else { return }
         pausedNoticeShown = false
-        let center = UNUserNotificationCenter.current()
         center.removeDeliveredNotifications(withIdentifiers: [NativeRecorder.pausedNotificationId])
         guard resumed else { return }
         let content = UNMutableNotificationContent()
@@ -884,7 +936,7 @@ final class NativeRecorder {
             case .ended:
                 journalLocked("iOS audio interruption ended (shouldResume=\(shouldResume))")
                 // Resume whether or not iOS suggests it: this is a recorder.
-                if state == .interrupted { tryReacquireLocked(why: "interruption ended") }
+                signalLocked(.interruptionEnded)
             @unknown default:
                 break
             }
@@ -926,6 +978,10 @@ final class NativeRecorder {
             if state == .recording, !recordCapable {
                 handleInterruptionLocked(reason: "the audio session category was changed to \(category.rawValue)")
                 tryReacquireLocked(why: "category taken")
+            } else if state == .interrupted {
+                // The microphone coming back is a route change too, and iOS does not always say
+                // "interruption ended" (2026-12-31: it never did).
+                signalLocked(.routeChange)
             }
         }
     }
@@ -945,7 +1001,10 @@ final class NativeRecorder {
             journalLocked("app \(name)")
             // Coming back to the front is the one moment iOS always allows
             // the microphone: do not wait for the next 3 s tick.
-            if (name == "active" || name == "foreground"), state == .interrupted { tryReacquireLocked(why: "app \(name)") }
+            if name == "active" { signalLocked(.appActive) }
+            if name == "foreground" { signalLocked(.appForeground) }
+            // "Resumes by itself" stops being true once the app can be suspended: say "open Parley" instead.
+            if name == "background", state == .interrupted, pausedNoticeShown, !pausedNoticeForBackground { postPausedNoticeLocked(again: true) }
         }
     }
 
