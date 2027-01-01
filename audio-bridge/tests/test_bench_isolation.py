@@ -342,3 +342,200 @@ def test_a_steer_restart_is_one_cancelled_call_and_one_spoken_once():
     chat = CHAT + [dict(kind="completion", call_id="c2", text=ANSWER)]
     s = handover.summarize(t, result(dict(item_20=2.0)), chat, ANSWER, classify)
     assert s["outcomes"] == {"cancelled": 1, "spoken once": 1} and handover.failures(s) == []
+
+
+# ── by the words: a personal request's answer after a stopped reply ───
+
+DENTIST = "Your dentist appointment is on Thursday at half past two in the afternoon."
+
+
+def personal_trace(*answer_replies, injected=None, fragment="Your dentist appointment is at 3", cleared_reply="item_5"):
+    """The recorded shape of a personal request (bench run 2027-01-01, call_handover on the
+    cancelled route): the voice's own reply item_5 stopped by Assist (decision silenced +
+    sage.cancel), the hand-over asked, the answer read by a later reply."""
+    events = [
+        dict(type="reply_start", t=5.32, reply_id="item_5"),
+        dict(type="submitted", t=6.141, utterance_id="utt_2", text="What time is my dentist appointment on Thursday?"),
+        dict(type="decision", t=6.1412, utterance_id="utt_2", decision="delegate", reason="personal-request", query="q"),
+        dict(type="decision", t=6.1412, utterance_id="utt_2", decision="silenced", reason="personal-request",
+             query="q", reply_id="item_5"),
+        dict(type="command_sent", t=6.1413, sent=True, command=dict(type="sage.cancel", event_id="k1", target="item_5")),
+        dict(type="sage.reply.done", t=6.1428, reply_id="item_5", utterance_id="utt_2", source=dict(kind="model"),
+             text=fragment, reason="cancelled", cause="sage_cancel"),
+        dict(type="cleared", t=6.1602, reply_id=cleared_reply, reason="sage_cancel"),
+        dict(type="call", t=7.987, call_id="c1", query="What time is my dentist appointment on Thursday?",
+             utterance_id="utt_2"),
+        dict(type="delegation_end", t=11.988, call_id="c1"),
+    ]
+    if injected:
+        events.append(dict(type="command_sent", t=11.99, sent=True, command=dict(
+            type="sage.inject", event_id=injected, call_id="c1", query="Disregard what you began to say.", content=DENTIST)))
+    events.append(dict(type="reply_start", t=13.602, reply_id="item_13"))
+    return events + list(answer_replies)
+
+
+def answer_done(text, source, rid="item_13", reason="completed"):
+    return dict(type="sage.reply.done", t=14.98, reply_id=rid, utterance_id="utt_2", source=source, text=text, reason=reason)
+
+
+def personal_result(played_answer=2.48, to_spoken=1.612, fragment_played=1.0):
+    return dict(reply_completeness=dict(item_5=dict(played_seconds=fragment_played, transcript="Your dentist appointment is at 3"),
+                                        item_13=dict(played_seconds=played_answer)),
+                handover_to_spoken=dict(c1=to_spoken),
+                cuts=[dict(time=6.16026, reason="sage_cancel", false=True)])
+
+
+DENTIST_CHAT = [dict(kind="completion", call_id="c1", text=DENTIST)]
+
+
+def test_a_result_reply_that_finished_its_own_sentence_is_wrong_words():
+    """Run 1 of 2027-01-01: one result reply completed, yet it said "p.m. on Thursday."."""
+    t = personal_trace(answer_done("p.m. on Thursday.", dict(kind="result", call_id="c1")))
+    s = handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify, agent=dict(answer=DENTIST))
+    h = s["handovers"][0]
+    assert h["outcome"] == "wrong words spoken" and h["heard"] == "p.m. on Thursday."
+    assert h["words"]["match"] is False and h["words"]["score"] == 0.4
+    assert handover.failures(s) == ["hand-over c1 wrong words spoken: heard 'p.m. on Thursday.'"]
+
+
+@pytest.mark.parametrize("heard", [DENTIST, "Your dentist appointment is on Thursday at 2: 30 p.m.",
+                                   "Your dentist appointment is on Thursday at two thirty p.m."])
+def test_the_answer_in_other_words_is_spoken_once(heard):
+    t = personal_trace(answer_done(heard, dict(kind="result", call_id="c1")))
+    s = handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify, agent=dict(answer=DENTIST))
+    assert s["handovers"][0]["outcome"] == "spoken once" and handover.failures(s) == []
+
+
+def test_without_a_scripted_answer_the_backend_answer_in_the_chat_is_the_reference():
+    t = personal_trace(answer_done("p.m. on Thursday.", dict(kind="result", call_id="c1")))
+    s = handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify)
+    assert s["handovers"][0]["outcome"] == "wrong words spoken" and s["handovers"][0]["expected"] == DENTIST
+    # Nothing to compare with at all: judged by the source alone, as before.
+    s = handover.summarize(t, personal_result(), [], "", classify)
+    assert s["handovers"][0]["outcome"] == "spoken once" and s["handovers"][0]["words"]["match"] is None
+
+
+def test_an_answer_read_from_an_inject_with_the_call_id_is_the_answer_reply():
+    t = personal_trace(answer_done(DENTIST, dict(kind="inject", command_id="inj1")), injected="inj1")
+    s = handover.summarize(t, personal_result(to_spoken=None), DENTIST_CHAT, "", classify, agent=dict(answer=DENTIST))
+    h = s["handovers"][0]
+    assert h["outcome"] == "spoken once" and [r["via"] for r in h["results"]] == ["inject"]
+    # The runner times result replies only: the inject reply from its first audio.
+    assert h["answer_to_speech_s"] == round(13.602 - 11.988, 3)
+    # Its words count the same way.
+    t = personal_trace(answer_done("p.m. on Thursday.", dict(kind="inject", command_id="inj1")), injected="inj1")
+    assert handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify,
+                              agent=dict(answer=DENTIST))["handovers"][0]["outcome"] == "wrong words spoken"
+
+
+def test_an_inject_without_the_call_id_is_not_the_answer():
+    """A read-on part (or the greeting) is an inject with no call id: not this call's answer reply."""
+    t = personal_trace(answer_done(DENTIST, dict(kind="inject", command_id="other")), injected="inj1")
+    assert handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify,
+                              agent=dict(answer=DENTIST))["handovers"][0]["outcome"] == "lost"
+
+
+def test_a_silenced_reply_is_listed_and_its_cut_is_not_a_false_interrupt():
+    for cleared in ("item_5", None):   # the fragment had played (run 1) / nothing of it had (run 5)
+        t = personal_trace(answer_done(DENTIST, dict(kind="result", call_id="c1")), cleared_reply=cleared)
+        result = personal_result(fragment_played=1.0 if cleared else 0.0)
+        assert handover.mark_silenced_cuts(t, result["cuts"], result) == 1
+        assert result["cuts"] == [dict(time=6.16026, reason="sage_cancel", false=False, silenced=True, reply_id="item_5")]
+        s = handover.summarize(t, result, DENTIST_CHAT, "", classify, agent=dict(answer=DENTIST))
+        silenced = [(x["reply_id"], x["played_s"], x["text"]) for x in s["silenced"]]
+        assert silenced == [("item_5", 1.0 if cleared else 0.0, "Your dentist appointment is at 3")]
+        assert s["handovers"][0]["silenced"] == s["silenced"] and s["handovers"][0]["outcome"] == "spoken once"
+
+
+def test_other_cuts_stay_as_they_were():
+    t = personal_trace(answer_done(DENTIST, dict(kind="result", call_id="c1")))
+    cuts = [dict(time=9.0, reason="barge_in", false=True), dict(time=10.0, reason="barge_in", false=False)]
+    assert handover.mark_silenced_cuts(t, cuts, personal_result()) == 0
+    assert cuts == [dict(time=9.0, reason="barge_in", false=True), dict(time=10.0, reason="barge_in", false=False)]
+    # No silenced decision at all: nothing is marked.
+    plain = [e for e in t if e.get("decision") != "silenced"]
+    cuts = [dict(time=6.16026, reason="sage_cancel", false=True)]
+    assert handover.mark_silenced_cuts(plain, cuts, personal_result()) == 0 and cuts[0]["false"] is True
+
+
+def test_a_paused_request_owns_the_silenced_reply_of_the_utterance_it_continued():
+    t = personal_trace(answer_done(DENTIST, dict(kind="result", call_id="c1")))
+    for e in t:
+        if e.get("type") == "call":
+            e["utterance_id"] = "utt_6"
+        if e.get("type") == "sage.reply.done" and e["reply_id"] == "item_13":
+            e["utterance_id"] = "utt_6"
+    t.append(dict(type="decision", t=9.89, utterance_id="utt_6", decision="joined", reason="trailing_word",
+                  held_utterance_id="utt_2", query="q"))
+    s = handover.summarize(t, personal_result(), DENTIST_CHAT, "", classify, agent=dict(answer=DENTIST))
+    assert [x["reply_id"] for x in s["handovers"][0]["silenced"]] == ["item_5"]
+
+
+def test_summarize_prints_one_line_per_hand_over(tmp_path):
+    from bench import summarize
+    t = personal_trace(answer_done("p.m. on Thursday.", dict(kind="result", call_id="c1")))
+    result = dict(personal_result(), events=t, rows=DENTIST_CHAT, route="webrtc-call-cancelled")
+    path = tmp_path / "webrtc-call-cancelled-call_handover-1.json"
+    path.write_text(__import__("json").dumps(result))
+    line, = summarize.lines(path)
+    cols = line.split(" | ")
+    assert cols[1] == "call_handover"
+    assert cols[2] == "silenced 1 (1.00s 'Your dentist appointment is at 3')"
+    assert cols[3].startswith("wrong words spoken") and cols[4] == "heard 'p.m. on Thursday.'"
+    assert cols[5] == "answer-to-speech 1.61s" and cols[6] == "false interrupts 0"
+    assert __import__("json").loads(path.read_text()) == result  # read-only
+
+
+# ── the word comparison itself ─────────────────────────────────────────
+
+from bench import answer_words  # noqa: E402
+
+
+@pytest.mark.parametrize("text, times", [
+    ("2:30 p.m.", ["2:30pm"]), ("2: 30 pm", ["2:30pm"]), ("two thirty p.m.", ["2:30pm"]),
+    ("half past two in the afternoon", ["2:30pm"]), ("14:30", ["2:30pm"]), ("at two thirty", ["2:30"]),
+    ("quarter to four", ["3:45"]), ("ten to four", ["3:50"]), ("twenty five minutes past six", ["6:25"]),
+    ("at three o'clock", ["3:00"]), ("at 3", ["3:00"]), ("noon", ["12:00pm"]), ("midnight", ["12:00am"]),
+    ("half past seven in the morning", ["7:30am"]), ("nine at night", []), ("two oh five p.m.", ["2:05pm"]),
+    ("from ten to four on Sunday", []), ("between ten to four", []), ("3 people", []),
+])
+def test_times_of_day_are_one_token_whatever_the_form(text, times):
+    assert [str(t) for t in answer_words.tokens(text) if isinstance(t, answer_words.Time)] == times
+
+
+def test_number_words_are_numbers():
+    assert answer_words.tokens("twenty-five items, the 3rd one") == [25, "items", "the", 3, 1]
+
+
+@pytest.mark.parametrize("answer, heard, match", [
+    (DENTIST, "p.m. on Thursday.", False),                            # finished its own sentence
+    (DENTIST, "Your dentist appointment is at 3", False),             # the invention
+    (DENTIST, "Thursday at half past three in the afternoon.", False),  # a different time
+    (DENTIST, "Your dentist appointment is on Friday at 2:30 p.m.", False),  # a different day
+    (DENTIST, "It is at 14:30 on Thursday.", True),                   # the facts, fewer words
+    ("The meeting starts at noon.", "The meeting starts at 12 p.m.", True),
+    ("The hardware store is open from ten to four on Sunday.", "The hardware store is open from ten to five on Sunday.", False),
+    ("Sure thing, it is done.", "Sure, it is done.", True),           # no facts: overlap decides
+    ("The parcel went to your neighbour.", "I could not find that.", False),
+    (DENTIST, "", False),
+])
+def test_compare(answer, heard, match):
+    assert answer_words.compare(answer, heard)["match"] is match
+
+
+def test_a_long_answer_read_in_parts_is_compared_with_its_leading_sentences():
+    answer = "Item 1 moved to Monday. Item 2 moved to 3 p.m. Item 3 is cancelled."
+    first = "Item 1 moved to Monday. The rest is in the chat."
+    verdict = answer_words.compare(answer, first)
+    assert verdict["match"] is True and verdict["prefix"] == "Item 1 moved to Monday."
+    assert answer_words.compare(answer, "Item 1 moved to Tuesday.")["match"] is False   # a wrong day
+    assert answer_words.compare(answer, "Item 1 moved to Monday. Item 2 moved to 4 p.m.")["match"] is False
+
+
+def test_the_threshold_sits_between_the_recorded_good_and_bad_runs():
+    bad = answer_words.compare(DENTIST, "p.m. on Thursday.")["score"]
+    good = [answer_words.compare(DENTIST, h)["score"] for h in (
+        DENTIST, "Your dentist appointment is on Thursday at 2: 30 p.m.",
+        "Your dentist appointment is on Thursday at two thirty p.m.")]
+    assert bad < answer_words.THRESHOLD <= min(good)
+    assert (bad, good) == (0.4, [1.0, 1.0, 1.0])

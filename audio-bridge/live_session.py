@@ -157,6 +157,14 @@ class VoiceSession:
         # Settled at hang-up so the chat row says "not spoken" (§7).
         self._unsaid: Dict[str, Dict[str, Any]] = {}
         self._unsaid_by: Dict[tuple, str] = {}
+        # A hand-over answer Assist delivered as an inject: command id -> the hand-over's
+        # utterance, and each reply that reads one -> that utterance (a result reply is
+        # already filed under the call's own utterance). Per connection.
+        self._inject_utterance: Dict[str, str] = {}
+        self._answer_utterance: Dict[str, str] = {}
+        # Replies of the voice's own that Assist stopped (decision "silenced"): they end
+        # cancelled by Assist, not interrupted by an utterance. Per connection (reply ids are).
+        self._silenced: Dict[str, None] = {}
         # Tracked hand-overs whose one completion is written: user_message_id ->
         # (answer, spoken mark), so a later part Assist reads on can rewrite the
         # same row with the same mark.
@@ -264,8 +272,31 @@ class VoiceSession:
             transcript=self._assist_transcript, request_agent=self.request_agent,
             completion=self.sinks.completion, emit=self.io.send_event, record=self.sinks.record,
             echo_warmup=self._echo_warmup, shaped=self._assist_shaped, cancel_agent=self.sinks.cancel,
-            withdrawn=self._assist_withdrawn,
+            withdrawn=self._assist_withdrawn, answer_inject=self._assist_answer_inject,
+            silenced=self._assist_silenced,
         ))
+
+    def _assist_answer_inject(self, call_id, command_id) -> None:
+        """Assist delivers a hand-over's answer as ``sage.inject`` with its call id (after
+        it stopped the voice's own reply to the request). The reply that reads it carries
+        source ``inject`` + this command id: tie that to the same hand-over row as the
+        call's result would have been (spoken mark, answering, answer cue). Called before
+        the inject is sent, so no reply to it can be handled first."""
+        uid = self._unsaid_by.get(("result", self._generation, call_id))
+        if uid in self._unsaid:
+            self._unsaid_by[("inject", command_id)] = uid
+            utterance = self._unsaid[uid]["meta"].get("utterance_id")
+            if isinstance(utterance, str):
+                self._inject_utterance[command_id] = utterance
+                while len(self._inject_utterance) > 64:
+                    del self._inject_utterance[next(iter(self._inject_utterance))]
+        logger.info("[live] peer %s answer for call %s goes out as inject %s%s", self.context.peer_id,
+                    call_id, command_id, "" if uid in self._unsaid else " (no hand-over row waits for it)")
+
+    def _assist_silenced(self, reply_id) -> None:
+        self._silenced[reply_id] = None
+        while len(self._silenced) > 64:
+            del self._silenced[next(iter(self._silenced))]
 
     def _assist_withdrawn(self, meta, answer) -> None:
         """A hand-over withdrawn after its answer came back: Assist dropped the
@@ -773,6 +804,9 @@ class VoiceSession:
         self.admissions.clear()
         self._final_lines.clear()
         self.reply_utterances.clear()
+        self._inject_utterance.clear()
+        self._answer_utterance.clear()
+        self._silenced.clear()
         self.effective = {}
         self._last_seq = 0
         logger.info(
@@ -1002,10 +1036,23 @@ class VoiceSession:
             return
         if kind == proto.S_SAGE_REPLY_DONE and event.get("reason") in ("interrupted", "cancelled", "canceled"):
             interrupter = self._interrupter(event)
-            logger.info("[live] sage.reply.done id=%s cause=%s interrupter=%s evidence=%s",
-                        event.get("reply_id"), event.get("cause"), interrupter, event.get("evidence"))
+            if event.get("reply_id") in self._silenced:
+                # Stopped by Assist (a personal request handed over), not by anything said over it.
+                logger.info("[live] sage.reply.done id=%s cause=%s silenced (personal request)",
+                            event.get("reply_id"), event.get("cause"))
+            else:
+                logger.info("[live] sage.reply.done id=%s cause=%s interrupter=%s evidence=%s",
+                            event.get("reply_id"), event.get("cause"), interrupter, event.get("evidence"))
             if interrupter and self.link:
                 self.link.watch_interrupter(interrupter, event.get("reply_id"), event.get("cause"))
+            if self.sage2 and not self.config.meeting and isinstance(event.get("reply_id"), str) and event["reply_id"]:
+                # A call's reply cut off (barge-in, or stopped by Assist) gets no transcript
+                # done from the server: record what it had said as the voice's line, marked cut,
+                # never as a finished statement.
+                item = event["reply_id"]
+                self._interrupted_items.add(item)
+                self._on_transcript("assistant", dict(item_id=item, transcript=event.get("text") or ""),
+                                    final=True, ended=True)
         if kind == proto.S_SAGE_REPLY_DONE and event.get("text"):
             self.sinks.record("text", event["text"], event.get("reply_id"))
         if self.config.meeting and kind == proto.S_SAGE_REPLY_DONE:
@@ -1146,7 +1193,7 @@ class VoiceSession:
         """The utterance that cut a reply: the one the server's units named
         next to that reply while it played, unless that is just the
         utterance the reply answers (then no new one was heard)."""
-        if event.get("reason") != "interrupted":
+        if event.get("reason") != "interrupted" or event.get("reply_id") in self._silenced:
             return None
         uid = self.reply_utterances.get(event.get("reply_id"))
         return uid if isinstance(uid, str) and uid and uid != event.get("utterance_id") else None
@@ -1377,7 +1424,8 @@ class VoiceSession:
             self.sinks.record("text", text, item_id)
         meta = {}
         if self.sage2:
-            line = dict(self.scope(), kind="line", utterance_id=item_id if role == "user" else self.reply_utterances.get(item_id))
+            line = dict(self.scope(), kind="line", utterance_id=item_id if role == "user" else
+                        self._answer_utterance.get(item_id) or self.reply_utterances.get(item_id))
             if role == "assistant":
                 line["reply_id"] = item_id
             elif self.client:
@@ -1621,6 +1669,12 @@ class VoiceSession:
         if uid in self._unsaid and isinstance(reply_id, str):
             record = self._unsaid[uid]
             record["replies"].add(reply_id)
+            if key[0] == "inject" and key[1] in self._inject_utterance:
+                # Assist's inject goes without an utterance id, so the server files its reply
+                # under whatever utterance is current; its line belongs with the hand-over's.
+                self._answer_utterance[reply_id] = self._inject_utterance[key[1]]
+                while len(self._answer_utterance) > 64:
+                    del self._answer_utterance[next(iter(self._answer_utterance))]
             if not record.get("announced"):
                 record["announced"] = True
                 if self._sends_answering():

@@ -609,6 +609,7 @@
     "{\"type\": \"live-state\", \"state\": \"ready\"}",
     "{\"type\": \"listening\"}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": false, \"item_id\": \"item_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_1\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": true, \"item_id\": \"item_1\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_1\"}, \"interrupted\": true}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": false, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Paris.\", \"is_final\": true, \"item_id\": \"item_3\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": null, \"reply_id\": \"item_3\"}}"
   ],
@@ -690,6 +691,7 @@
     "{\"type\": \"live-state\", \"state\": \"ready\"}",
     "{\"type\": \"listening\"}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": false, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}}",
+    "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Stop\", \"is_final\": true, \"item_id\": \"item_2\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_2\"}, \"interrupted\": true}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": false, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}",
     "{\"type\": \"live-transcript\", \"role\": \"assistant\", \"text\": \"Back.\", \"is_final\": true, \"item_id\": \"item_5\", \"live_ask\": {\"version\": 1, \"live_call\": \"live-test-peer-0001\", \"generation\": 1, \"kind\": \"line\", \"utterance_id\": \"utt_1\", \"reply_id\": \"item_5\"}}"
   ],

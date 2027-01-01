@@ -40,6 +40,13 @@ class AssistPort:
     # A hand-over withdrawn after its answer came back (Assist dropped that answer):
     # (the row meta, the answer). The session records the row as cancelled.
     withdrawn: Callable[[dict, str], None] = lambda meta, answer: None
+    # Assist sent a hand-over's answer as ``sage.inject`` with its call id (after it stopped
+    # the voice's own reply to that request): (call id, the inject's event id). The reply
+    # that reads it has source ``inject`` + that id instead of ``result`` + the call id.
+    answer_inject: Callable[[str, str], None] = lambda call_id, command_id: None
+    # Assist stopped the voice's own reply (decision ``silenced``): its reply id. That
+    # reply ends cancelled by Assist, not interrupted by anything the listener said.
+    silenced: Callable[[str], None] = lambda reply_id: None
 
 
 # Said where Assist left part of an answer out; the whole answer is in the chat.
@@ -241,6 +248,8 @@ class BridgeLink:
         uid = event["utterance_id"]
         logging.info("[assist] %s (%s) utterance=%s%s", event["decision"], event.get("reason"), uid,
                      f" call={event['call_id']}" if event.get("call_id") else "")
+        if event["decision"] == "silenced" and isinstance(event.get("reply_id"), str):
+            self.port.silenced(event["reply_id"])
         if event["decision"] == "delegate":
             self.requests[uid] = event.get("query") or ""
             if len(self.requests) > 128:
@@ -298,6 +307,8 @@ class BridgeLink:
             return
         if kind == "assist.transcript":
             self.port.transcript(event["utterance_id"], event["text"])
+        elif kind == "assist.command":
+            self.command(event.get("event") or {})
         elif kind == "assist.result":
             self.result(event)
         elif kind == "assist.read_stopped":
@@ -313,6 +324,14 @@ class BridgeLink:
                 meta, answer = check["result"]
                 verdict = "confirmed" if event["confirmed"] else "corrected" if event["correction"] else "unknown"
                 self.port.completion(meta, answer, verdict, event["correction"])
+
+    def command(self, event):
+        """A command Assist is about to send. An inject that carries a call id delivers that
+        hand-over's answer (the ``sage.inject`` form Assist uses after a stopped reply); a
+        read-on part carries none, and the first part already tied the answer to its row."""
+        if event.get("type") == "sage.inject" and isinstance(event.get("call_id"), str) \
+                and isinstance(event.get("event_id"), str):
+            self.port.answer_inject(event["call_id"], event["event_id"])
 
     def public(self, text, *, user_name):
         """Assist's result filter. An answer this link just handed Assist is shaped by Assist."""

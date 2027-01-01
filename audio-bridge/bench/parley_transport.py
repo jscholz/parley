@@ -319,7 +319,7 @@ async def main(name, route="socket"):
         wavfile.write(folder/r["wav"], RATE, np.frombuffer(transport.audio[rid], "<i2", count=played))
     for stats in transport.session.sinks.stt_stats():
         transport.trace.append(dict(type="stt_input", t=time.monotonic()-transport.start, **asdict(stats)))
-    result.update(line_offset_s=offset, events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
+    result.update(scenario=Path(name).stem, line_offset_s=offset, events=transport.trace, drops=transport.fifo.drops, underruns=transport.fifo.underruns,
                   failures=failures(result, case.get("expect", {})))
     result["failures"] += result.get("handover", {}).get("failures", [])
     if route == CANCELLED:
@@ -341,6 +341,7 @@ async def main(name, route="socket"):
     if "handover" in result:
         h = result["handover"]
         print(name, f"save={result.get('call_save')}", f"handovers={h['count']}", json.dumps(h["outcomes"]),
+              "silenced " + (", ".join(f"{x['played_s']:.2f}s {x['text']!r}" for x in h.get("silenced", ())) or "0"),
               "answer-to-speech " + (", ".join("missing" if x["answer_to_speech_s"] is None else f"{x['answer_to_speech_s']:.2f}"
                                                for x in h["handovers"]) or "-"),
               f"rows={len(result['rows'])}", "chat-once " + (", ".join(str(x["answer_reached_chat_once"])

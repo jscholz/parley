@@ -468,7 +468,14 @@ ending does not stop it). For a call's delegation the bridge writes ONE
 completion to the hand-over row, with the answer and `spoken`, once it
 knows: Sage 2.1 says which reply spoke a result (`sage.reply.done.source`:
 `result` + `call_id`, or `inject` + `command_id` for an answer re-sent
-after a reconnect; `sage.unit.admitted` names the reply that carries it).
+after a reconnect, or for one Assist sends as `sage.inject` with the
+`call_id` after it stopped the voice's own reply to a personal request —
+the bridge ties that command id to the hand-over from Assist's
+`assist.command` log; `sage.unit.admitted` names the reply that carries it).
+A reply cut off in a call (barge-in, or stopped by Assist: decision
+`silenced`) gets no transcript done from the server; the bridge records
+what it had said as the voice's line marked `interrupted`, and a reply
+Assist stopped is never attributed to an interrupting utterance.
 `yes` when such a reply completes; at hang-up `cut` (some of its audio
 went to the phone: cut off, or hung up mid-sentence, and never resumed)
 or `no` (nothing of it played: the call ended first, the server dropped,

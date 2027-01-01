@@ -373,6 +373,10 @@ class WebRTCTransport(MeetingTransport):
     def annotate_saved(self, result, case):
         """What the saved call wrote (through the stub) and its hand-overs."""
         received = rows(self.stub.requests)
+        # A reply Assist stopped (a personal request handed over) is not a false interrupt.
+        handover.mark_silenced_cuts(self.trace, result.get("cuts", []), result)
+        result["false_interrupts"] = sum(bool(c.get("false")) for c in result.get("cuts", []))
+        result["agent"] = case.get("agent") or {}
         summary = handover.summarize(self.trace, result, received, "", agent=case.get("agent") or {})
         failures = handover.failures(summary)
         if self.save == "text" and self.mode == "call" and not self.stub.captures:
