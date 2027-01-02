@@ -197,6 +197,10 @@ COPY --chown=hermes:hermes skills/ skills/
 RUN ./install-audio.sh
 
 COPY distributions/hermes-box/rootfs/ /
+# The image's own user, for owner.sh (which user the box runs as; README, "Run the box as
+# your own user"): read at every start, when /etc/passwd may already carry other ids.
+RUN install -d /etc/parley-box \
+ && printf '%s:%s\n' "$(id -u hermes)" "$(id -g hermes)" > /etc/parley-box/build-owner
 # The launch scripts also live outside /opt/parley, so a Parley checkout can be
 # bind-mounted over /opt/parley for development (compose.dev.yaml).
 RUN cp /opt/parley/service.sh /opt/parley/settings.sh /opt/parley-box/ \
@@ -215,4 +219,6 @@ ENV PARLEY_HOME=/opt/data/parley \
     PARLEY_MEMORY_CMD="/opt/hindsight/venv/bin/python /opt/parley-box/memory/embeddings.py" \
     PARLEY_HINDSIGHT_CLIENT_PIN=${HINDSIGHT_CLIENT_VERSION}
 EXPOSE 3001
+# Hermes' entry point, behind one step that settles the box's user first (entrypoint.sh).
+ENTRYPOINT ["/opt/parley-box/entrypoint.sh"]
 CMD ["gateway", "run"]

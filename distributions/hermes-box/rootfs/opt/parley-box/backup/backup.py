@@ -138,6 +138,8 @@ EXCLUDES = [
     "memory/models",            # the GPU embedding model (3.3 GB), downloaded again when chosen
     "box-backup/rclone",        # rclone's live config (rewritten on token refresh); copied into dumps/
     "cache/rclone",             # rclone's cache
+    ".parley-box-owner",        # who the files of THIS volume belong to (owner.sh); a restore
+    ".hermes-uid-remap",        # makes them the restoring box's, so the records must not travel
 ]
 # Live database files are excluded per run (memory/postgres when dumped, each SQLite
 # file and its -wal/-shm/-journal); their consistent copies are in box-backup/dumps.

@@ -35,7 +35,8 @@ services:
       - parley-box-data:/opt/data
       # Optional backup destination: a folder on this machine (ideally another
       # disk). Uncomment, create the folder, give the box's user write access
-      # (sudo chown 10000:10000 /srv/parley-backups), then add it in
+      # (sudo chown 10000:10000 /srv/parley-backups; or run the box as yourself,
+      # HERMES_UID / HERMES_GID in box.env, and use a folder of your own), then add it in
       # Settings > Storage > Backups. distributions/hermes-box/README.md, "Backups".
       # - /srv/parley-backups:/backup-folder
     # Optional: an NVIDIA GPU for memory's GPU embedding option (setup wizard >

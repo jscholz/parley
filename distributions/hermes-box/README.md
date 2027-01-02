@@ -19,6 +19,38 @@ Move any local env files from the old `docker` directory beside this Compose
 file. Keep using the same `-p` or `COMPOSE_PROJECT_NAME` if you set one.
 The default project remains `docker`, so Compose reuses `docker_parley-box-data`.
 
+## Run the box as your own user
+
+By default the box's services run as the image's own user (`hermes`, 10000:10000),
+which is right for a box that keeps everything in its Docker volume. When the box
+shares folders with you — its data in a folder of yours instead of a volume, a
+projects folder, a backup folder — run it as yourself, so shared folders just work:
+what the box writes is yours on the host, and it can use what you own, with no
+`chown` or ACLs. In `box.env`, with the numbers `id -u` and `id -g` print:
+
+```
+HERMES_UID=1000
+HERMES_GID=1000
+```
+
+These are Hermes' own settings (its start-up renames the `hermes` user to those
+ids; processes still start as root and drop to it, `docker exec -u hermes` still
+works). The box adds two things in front (`/opt/parley-box/owner.sh`, from the
+image's entry point, before any service):
+
+* Ids the box must not run as are refused and nothing starts: it has to be a
+  number from 1 to 65534, so never 0 (root). The reason is in `docker logs`.
+* Existing data follows, once. The data folder records whose it is
+  (`/opt/data/.parley-box-owner`, `uid:gid`; absent means 10000:10000). When that
+  differs from the user the box now runs as, the recorded user's files — owner and
+  group, in `/opt/data` and folders mounted inside it from the same disk — are given
+  to the new one; files of anyone else are left alone, symlinks are not followed.
+  The start log says how many (`docker logs <box> | grep parley-box`); later starts
+  do nothing. Removing the two lines again moves the files back the same way.
+
+Several people can each run a box on one machine this way: each their own ids,
+data folder and ports (below, "Two boxes on one host").
+
 ## Developing against a box
 
 Run a box on your own Parley checkout instead of the code baked into the image:
@@ -51,7 +83,8 @@ Hermes and memory are untouched; add your usual `-f` overrides (ports, data).
 | Hermes plugin or `skills/` | `docker restart <box>` (~15 s). The gateway is the container's main program; the s6 `main-hermes` service is a placeholder, and restarting it does not restart the gateway |
 | `package.json` dependencies, `audio-bridge/requirements.txt`, plugin `pip_dependencies`, the Dockerfile, `distributions/common/*.sh`, `rootfs/` | rebuild the image, then `up` again (the volumes are refreshed from the new image) |
 
-Permissions: the box's services run as uid 10000 (`hermes`), so everything in
+Permissions: the box's services run as uid 10000 (`hermes`; or the user you set,
+above), so everything in
 the checkout must be world-readable (files `o+r`, directories `o+rx`). The
 default umask (002/022) does that. A checkout written under `umask 077` is not
 readable: `chmod -R o+rX` it. Never chown the checkout to 10000. Build on the
@@ -407,7 +440,7 @@ is added. Each destination gets a copy of every snapshot after each run
 * **A folder on this machine** (ideally another disk), bind-mounted at
   `/backup-folder`. In compose.yaml, under `volumes:`
   `- /srv/parley-backups:/backup-folder`, then `sudo chown 10000:10000 /srv/parley-backups`
-  (the box's user) and restart. Settings shows whether one is mounted.
+  (the box's user; nothing to do for a folder of your own when the box runs as you) and restart. Settings shows whether one is mounted.
 * **Any S3-compatible bucket** (AWS, Backblaze B2, Cloudflare R2, Wasabi,
   MinIO …): endpoint, bucket, optional folder and region, access key, secret.
   Checked when added with a cheap read (`restic cat config`; a wrong key, a
